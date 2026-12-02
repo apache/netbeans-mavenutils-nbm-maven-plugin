@@ -535,8 +535,8 @@ public final class NetBeansManifestUpdateMojo extends AbstractNbmMojo {
 
     //MNBMODULE-137
     static String artifactToClassPathEntry(Artifact a, String codenamebase) {
-        return "ext/" + codenamebase + "/" + a.getGroupId().replace('.', '-') + "/" + a.getArtifactId() +
-                ((a.getClassifier() != null && !a.getClassifier().trim().isEmpty()) ? "-" + a.getClassifier() : "") + "." + a.getExtension();
+        return "ext/" + codenamebase + "/" + a.getGroupId().replace('.', '-') + "/" + a.getArtifactId()
+                + ((a.getClassifier() != null && !a.getClassifier().trim().isEmpty()) ? "-" + a.getClassifier() : "") + "." + a.getExtension();
     }
 
     /**
@@ -650,8 +650,8 @@ public final class NetBeansManifestUpdateMojo extends AbstractNbmMojo {
                         getLog().info("Private classes referenced in transitive module: " + Arrays.toString(
                                 classes[1].toArray()));
                         getLog().error(
-                                "Project depends on packages not accessible at runtime in transitive module " +
-                                ArtifactIdUtils.toId(wr.artifact) + " which will not be accessible at runtime.");
+                                "Project depends on packages not accessible at runtime in transitive module "
+                                + ArtifactIdUtils.toId(wr.artifact) + " which will not be accessible at runtime.");
                         deps.removeAll(classes[1]);
                     }
                 }
@@ -697,7 +697,7 @@ public final class NetBeansManifestUpdateMojo extends AbstractNbmMojo {
         dependencyClasses.addAll(buildDependencyClasses(outputDirectory));
 
         for (Artifact lib : libraries) {
-            dependencyClasses.addAll(buildDependencyClasses(lib.getFile().getAbsolutePath()));
+            dependencyClasses.addAll(buildDependencyClasses(lib.getPath().toFile().getAbsolutePath()));
         }
         return dependencyClasses;
     }
@@ -713,7 +713,7 @@ public final class NetBeansManifestUpdateMojo extends AbstractNbmMojo {
         projectClasses.addAll(analyzer.analyze(fl));
 
         for (Artifact lib : libraries) {
-            URL url = lib.getFile().toURI().toURL();
+            URL url = lib.getPath().toFile().toURI().toURL();
             projectClasses.addAll(analyzer.analyze(url));
         }
 
@@ -740,7 +740,7 @@ public final class NetBeansManifestUpdateMojo extends AbstractNbmMojo {
         Collection<Artifact> libs = RepositoryUtils.toArtifacts(MavenInfraUtils.getRuntimeArtifacts(project));
 
         for (Artifact lib : libs) {
-            URL url = lib.getFile().toURI().toURL();
+            URL url = lib.getPath().toFile().toURI().toURL();
             projectClasses.addAll(analyzer.analyze(url));
         }
 
@@ -765,7 +765,7 @@ public final class NetBeansManifestUpdateMojo extends AbstractNbmMojo {
         }
 
         for (Artifact lib : moduleLibraries) {
-            URL url = lib.getFile().toURI().toURL();
+            URL url = lib.getPath().toFile().toURI().toURL();
             moduleClasses.addAll(analyzer.analyze(url));
         }
 
