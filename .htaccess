@@ -1,0 +1,8 @@
+#RewriteEngine on
+
+# Do not rewrite on known folder
+#RewriteCond %{REQUEST_URI} !^/tooling/nbm-maven-plugin/master/
+#RewriteCond %{REQUEST_URI} !^/tooling/nbm-maven-plugin/utilities-parent-(.*)/
+
+# Redirect to current (need fix on release)
+#RewriteRule ^(.*) /tooling/nbm-maven-plugin/utilities-parent-15.0/$1 [R]
