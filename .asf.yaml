@@ -15,8 +15,8 @@
 # limitations under the License.
 
 github:
-  description: "Apache NetBeans Maven Utils parent pom"
-  homepage: https://netbeans.apache.org/
+  description: "Apache NetBeans Maven Utils"
+  homepage: https://netbeans.apache.org/tooling/nbm-maven-plugin
   labels:
     - netbeans
   features:
@@ -44,3 +44,39 @@ notifications:
   commits: commits@netbeans.apache.org
   issues: notifications@netbeans.apache.org
   pullrequests: notifications@netbeans.apache.org
+# https://releases.apache.org/projects/netbeans-mavenutils-nbm-maven-plugin
+project:
+  metadata:
+    key: netbeans-mavenutils-nbm-maven-plugin
+    committee: netbeans
+    name: Apache NetBeans Maven Utilities
+    description: Apache NetBeans Maven Utilities.
+    homepage: https://netbeans.apache.org/tooling/nbm-maven-plugin
+    download_page:  https://netbeans.apache.org/tooling/nbm-maven-plugin/download.html
+    bug_database: https://github.com/apache/netbeans-mavenutils-nbm-maven-plugin/issues
+    mailing_lists: https://netbeans.apache.org/front/main/community/mailing-lists/
+    repositories:
+      - https://github.com/apache/netbeans-mavenutils-nbm-maven-plugin
+    categories:
+      - ide
+      - php
+      - groovy
+      - java
+    programming_languages:
+      - Java
+    version_method: simple
+  policy:
+    announce_release_template_url: https://netbeans.apache.org/front/main/_attachments/atr/announce_release.txt
+    start_vote_template_url: https://netbeans.apache.org/front/main/_attachments/atr/start_vote.txt
+    github_repository_name: netbeans-mavenutils-nbm-maven-plugin
+    download_path_suffix: 'netbeans-maven-utilities/{{VERSION}}/'
+    auto_archive_prior_release: true
+    vote_recipients:
+      to: dev@netbeans.apache.org
+    announce_recipients:
+      to: announce@netbeans.apache.org
+  features:
+    atr_sync: true
+publish:
+  whoami: asf-site
+  subdir: tooling/nbm-maven-plugin
