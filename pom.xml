@@ -22,7 +22,7 @@
     <parent>
         <groupId>org.apache.netbeans</groupId>
         <artifactId>netbeans-parent</artifactId>
-        <version>5</version>
+        <version>6</version>
     </parent>
 
     <groupId>org.apache.netbeans.utilities</groupId>
@@ -32,7 +32,7 @@
 
     <name>Apache Netbeans Maven Utilities</name>
     <description>Apache Netbeans Maven Utilities is a set of artefacts to build and populate Apache NetBeans artefacts using Apache Maven</description>
-    <url>https://bits.netbeans.org/mavenutilities/nbm-maven-plugin</url>
+    <url>https://netbeans.apache.org/tooling/nbm-maven-plugin</url>
     <licenses>
         <license>
             <name>The Apache Software License, Version 2.0</name>
@@ -49,8 +49,8 @@
     </modules>
 
     <scm>
-        <connection>scm:git:https://gitbox.apache.org/repos/asf/netbeans-mavenutils-nbm-maven-plugin.git</connection>
-        <developerConnection>scm:git:https://gitbox.apache.org/repos/asf/netbeans-mavenutils-nbm-maven-plugin.git</developerConnection>
+        <connection>scm:git:https://github.com/apache/neteans-mavenutils-nbm-maven-plugin.git</connection>
+        <developerConnection>scm:git:https://github.com/apache/netbeans-mavenutils-nbm-maven-plugin.git</developerConnection>
         <url>https://github.com/apache/netbeans-mavenutils-nbm-maven-plugin</url>
         <tag>HEAD</tag>
     </scm>
