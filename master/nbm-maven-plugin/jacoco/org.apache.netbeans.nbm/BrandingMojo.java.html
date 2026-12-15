@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>BrandingMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">BrandingMojo.java</span></div><h1>BrandingMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.File;
+import java.io.IOException;
+
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugins.annotations.LifecyclePhase;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.project.MavenProjectHelper;
+import org.apache.maven.project.ProjectDependenciesResolver;
+import org.codehaus.plexus.archiver.ArchiverException;
+import org.codehaus.plexus.archiver.jar.JarArchiver;
+import org.codehaus.plexus.util.DirectoryScanner;
+import org.codehaus.plexus.util.FileUtils;
+import org.eclipse.aether.RepositorySystem;
+
+import javax.inject.Inject;
+
+/**
+ * Package branding resources for NetBeans platform/IDE based application. The
+ * format of branding resources is the same as in NetBeans Ant-based projects.
+ *
+ * The &lt;code&gt;src/main/nbm-branding&lt;/code&gt; folder of the project is assumed to
+ * contain the branding content. Within the directory, the following folder
+ * structure is assumed:
+ * &lt;ul&gt;
+ * &lt;li&gt;
+ * 1. pick the IDE/platform module which contents you want to brand. eg.
+ * org-openide-windows.jar
+ * &lt;/li&gt;&lt;li&gt;
+ * 2. locate the jar within the IDE/platform installation and it's cluster, eg.
+ * modules/org-openide-windows.jar
+ * &lt;/li&gt;&lt;li&gt;
+ * 3. create the same folder structure in src/main/nbm-branding, make folder
+ * with the module's jar name as well. eg. create folder by name
+ * modules/org-openide-windows.jar
+ * &lt;/li&gt;&lt;li&gt;
+ * 4. within that folder place your branding modifications at the same location,
+ * as if they were withn the jar, eg. org/openide/windows/ui/Bundle.properties
+ * and place the changed bundle keys there.
+ * &lt;/li&gt;&lt;/ul&gt;
+ *
+ * @author Milos Kleint
+ *
+ *
+ */
+@Mojo(name = &quot;branding&quot;,
+        requiresProject = true,
+        threadSafe = true,
+        defaultPhase = LifecyclePhase.PACKAGE)
+public final class BrandingMojo extends AbstractNbmMojo {
+
+    /**
+     * directory where the the binary content is created.
+     */
+    @Parameter(required = true, defaultValue = &quot;${project.build.directory}/nbm&quot;)
+    private File nbmBuildDir;
+
+    /**
+     * output directory.
+     */
+    @Parameter(defaultValue = &quot;${project.build.directory}&quot;, required = true)
+    private File outputDirectory;
+
+    /**
+     * Location of the branded resources.
+     */
+    @Parameter(required = true, defaultValue = &quot;${basedir}/src/main/nbm-branding&quot;)
+    private File brandingSources;
+    /**
+     * The branding token used by the application. Required unless
+     * {@code nbmBuildDir} does not exist and the mojo is thus skipped.
+     */
+    @Parameter(property = &quot;netbeans.branding.token&quot;)
+    private String brandingToken;
+    /**
+     * cluster of the branding.
+     */
+    @Parameter(required = true, defaultValue = &quot;extra&quot;)
+    private String cluster;
+
+    @Inject
+    public BrandingMojo(RepositorySystem repositorySystem, MavenProjectHelper mavenProjectHelper, ProjectDependenciesResolver projectDependenciesResolver, Artifacts artifacts) {
+<span class="fc" id="L103">        super(repositorySystem, mavenProjectHelper, projectDependenciesResolver, artifacts);</span>
+<span class="fc" id="L104">    }</span>
+
+    @Override
+    public void execute()
+            throws MojoExecutionException {
+<span class="fc bfc" id="L109" title="All 2 branches covered.">        if (!&quot;nbm&quot;.equals(project.getPackaging())) {</span>
+<span class="fc" id="L110">            getLog().error(&quot;The nbm:branding goal shall be used within a NetBeans module project only (packaging 'nbm')&quot;);</span>
+        }
+<span class="fc bfc" id="L112" title="All 2 branches covered.">        if (!brandingSources.isDirectory()) {</span>
+<span class="fc" id="L113">            getLog().info(&quot;No branding to process.&quot;);</span>
+<span class="fc" id="L114">            return;</span>
+        }
+<span class="fc bfc" id="L116" title="All 2 branches covered.">        if (brandingToken == null) {</span>
+<span class="fc" id="L117">            throw new MojoExecutionException(&quot;brandingToken must be defined for mojo:branding&quot;);</span>
+        }
+        try {
+
+<span class="fc" id="L121">            DirectoryScanner scanner = new DirectoryScanner();</span>
+<span class="fc" id="L122">            scanner.setIncludes(new String[]{</span>
+                &quot;**/*.*&quot;
+            });
+<span class="fc" id="L125">            scanner.addDefaultExcludes();</span>
+<span class="fc" id="L126">            scanner.setBasedir(brandingSources);</span>
+<span class="fc" id="L127">            scanner.scan();</span>
+
+<span class="fc" id="L129">            final String clusterPathPart = &quot;clusters&quot; + File.separator + cluster;</span>
+<span class="fc" id="L130">            File outputDir = new File(outputDirectory, &quot;branding_and_locales&quot;);</span>
+<span class="fc" id="L131">            outputDir.mkdirs();</span>
+<span class="fc" id="L132">            File clusterDir = new File(nbmBuildDir, clusterPathPart);</span>
+<span class="fc" id="L133">            clusterDir.mkdirs();</span>
+
+            // copy all files and see to it that they get the correct names
+<span class="fc bfc" id="L136" title="All 2 branches covered.">            for (String brandingFilePath : scanner.getIncludedFiles()) {</span>
+<span class="fc" id="L137">                File brandingFile = new File(brandingSources, brandingFilePath);</span>
+<span class="fc" id="L138">                String[] locale = getLocale(brandingFile.getName());</span>
+<span class="pc bpc" id="L139" title="1 of 2 branches missed.">                String token = locale[1] == null ? brandingToken : brandingToken + &quot;_&quot; + locale[1];</span>
+<span class="fc" id="L140">                File root = new File(outputDir, token);</span>
+<span class="fc" id="L141">                root.mkdirs();</span>
+<span class="fc" id="L142">                String destinationName = locale[0] + &quot;_&quot; + token + locale[2];</span>
+<span class="fc" id="L143">                File brandingDestination = new File(root, brandingFilePath.replace(brandingFile.getName(),</span>
+                        destinationName));
+<span class="pc bpc" id="L145" title="1 of 2 branches missed.">                if (!brandingDestination.getParentFile().exists()) {</span>
+<span class="fc" id="L146">                    brandingDestination.getParentFile().mkdirs();</span>
+                }
+<span class="fc" id="L148">                FileUtils.copyFile(brandingFile, brandingDestination);</span>
+            }
+<span class="fc bfc" id="L150" title="All 2 branches covered.">            for (File rootDir : outputDir.listFiles()) {</span>
+<span class="pc bpc" id="L151" title="1 of 2 branches missed.">                if (!rootDir.isDirectory()) {</span>
+<span class="nc" id="L152">                    continue;</span>
+                }
+<span class="fc" id="L154">                String effectiveBranding = rootDir.getName();</span>
+                // create jar-files from each toplevel .jar directory
+<span class="fc" id="L156">                scanner.setIncludes(new String[]{&quot;**/*.jar&quot;});</span>
+<span class="fc" id="L157">                scanner.setBasedir(rootDir);</span>
+<span class="fc" id="L158">                scanner.scan();</span>
+<span class="fc bfc" id="L159" title="All 2 branches covered.">                for (String jarDirectoryPath : scanner.getIncludedDirectories()) {</span>
+                    // move nnn.jar directory to nnn.jar.tmp
+<span class="fc" id="L161">                    File jarDirectory = new File(rootDir, jarDirectoryPath);</span>
+<span class="fc" id="L162">                    File destinationLocation = new File(clusterDir, jarDirectoryPath).getParentFile();</span>
+<span class="fc" id="L163">                    destinationLocation.mkdirs();</span>
+                    // jars should be placed in locales/ under the same directory the jar-directories are
+<span class="fc" id="L165">                    File destinationJar</span>
+                            = new File(destinationLocation + File.separator + &quot;locale&quot;
+                                    + File.separator
+<span class="fc" id="L168">                                    + destinationFileName(jarDirectory.getName(), effectiveBranding));</span>
+
+                    // create nnn.jar archive of contents
+<span class="fc" id="L171">                    JarArchiver archiver = new JarArchiver();</span>
+<span class="fc" id="L172">                    archiver.setDestFile(destinationJar);</span>
+<span class="fc" id="L173">                    archiver.addFileSet(MavenInfraUtils.getFileSet(jarDirectory, archiver, null, null));</span>
+<span class="fc" id="L174">                    archiver.createArchive();</span>
+                }
+            }
+
+<span class="nc" id="L178">        } catch (IOException | IllegalStateException | ArchiverException ex) {</span>
+<span class="nc" id="L179">            throw new MojoExecutionException(&quot;Error creating branding&quot;, ex);</span>
+<span class="fc" id="L180">        }</span>
+<span class="fc" id="L181">    }</span>
+
+    static String destinationFileName(String brandingFilePath, String branding) {
+        // use first underscore in filename
+<span class="fc" id="L185">        int lastSeparator = brandingFilePath.lastIndexOf(File.separator);</span>
+<span class="fc" id="L186">        String infix = &quot;_&quot; + branding;</span>
+
+        // no underscores, use dot
+<span class="fc" id="L189">        int lastDot = brandingFilePath.lastIndexOf(&quot;.&quot;);</span>
+<span class="fc bfc" id="L190" title="All 4 branches covered.">        if (lastDot == -1 || lastDot &lt; lastSeparator) {</span>
+<span class="fc" id="L191">            return brandingFilePath + infix;</span>
+        }
+<span class="fc" id="L193">        return brandingFilePath.substring(0, lastDot) + infix + brandingFilePath.substring(lastDot);</span>
+    }
+
+    //[0] prefix
+    //[1] locale
+    //[2] suffix
+    static String[] getLocale(String name) {
+<span class="fc" id="L200">        String suffix = &quot;&quot;;</span>
+<span class="fc" id="L201">        int dot = name.indexOf(&quot;.&quot;);</span>
+<span class="pc bpc" id="L202" title="1 of 2 branches missed.">        if (dot &gt; -1) { //remove file extension</span>
+<span class="fc" id="L203">            suffix = name.substring(dot);</span>
+<span class="fc" id="L204">            name = name.substring(0, dot);</span>
+        }
+<span class="fc" id="L206">        String locale = null;</span>
+<span class="fc" id="L207">        int count = 1;</span>
+        //iterate from back of the string, max 3 times and see if the pattern patches local pattern
+<span class="fc bfc" id="L209" title="All 2 branches covered.">        while (count &lt;= 3) {</span>
+<span class="fc" id="L210">            int underscore = name.lastIndexOf('_');</span>
+<span class="fc bfc" id="L211" title="All 2 branches covered.">            if (underscore &gt; -1) {</span>
+<span class="fc" id="L212">                String loc1 = name.substring(underscore + 1);</span>
+<span class="fc bfc" id="L213" title="All 2 branches covered.">                if (loc1.length() != 2) {</span>
+<span class="fc" id="L214">                    break;</span>
+                }
+<span class="fc bfc" id="L216" title="All 2 branches covered.">                locale = loc1 + (locale == null ? &quot;&quot; : &quot;_&quot; + locale);</span>
+<span class="fc" id="L217">                name = name.substring(0, underscore);</span>
+            } else {
+                break;
+            }
+<span class="fc" id="L221">            count = count + 1;</span>
+<span class="fc" id="L222">        }</span>
+<span class="fc" id="L223">        return new String[]{</span>
+            name, locale, suffix
+        };
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

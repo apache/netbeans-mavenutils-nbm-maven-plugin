@@ -1,0 +1,389 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CreateNbmMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">CreateNbmMojo.java</span></div><h1>CreateNbmMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.File;
+import java.io.IOException;
+import java.net.URL;
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Iterator;
+import java.util.List;
+
+import org.apache.maven.model.Developer;
+import org.apache.maven.model.License;
+import org.apache.maven.model.Organization;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.LifecyclePhase;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
+import org.apache.maven.project.MavenProject;
+import org.apache.maven.project.MavenProjectHelper;
+import org.apache.maven.project.ProjectDependenciesResolver;
+import org.apache.maven.shared.filtering.MavenResourcesFiltering;
+import org.apache.netbeans.nbm.handlers.NbmFileArtifactHandler;
+import org.apache.tools.ant.BuildException;
+import org.apache.tools.ant.types.Path;
+import org.apache.tools.ant.util.FileUtils;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.artifact.Artifact;
+import org.eclipse.aether.artifact.ArtifactType;
+import org.eclipse.aether.artifact.DefaultArtifact;
+import org.eclipse.aether.repository.RemoteRepository;
+import org.netbeans.nbbuild.MakeNBM;
+import org.netbeans.nbbuild.MakeNBM.Blurb;
+import org.netbeans.nbbuild.MakeNBM.Signature;
+
+import javax.inject.Inject;
+
+/**
+ * Create the NetBeans module artifact (nbm file), part of &quot;nbm&quot;
+ * lifecycle/packaging.
+ *
+ *
+ * @author Milos Kleint
+ */
+@Mojo(name = &quot;nbm&quot;,
+        requiresProject = true,
+        threadSafe = true,
+        requiresDependencyResolution = ResolutionScope.RUNTIME,
+        defaultPhase = LifecyclePhase.PACKAGE)
+public final class CreateNbmMojo extends CreateNetBeansFileStructure {
+
+    /**
+     * keystore location for signing the nbm file
+     */
+    @Parameter(property = &quot;keystore&quot;)
+    private String keystore;
+    /**
+     * keystore password
+     */
+    @Parameter(property = &quot;keystorepass&quot;)
+    private String keystorepassword;
+    /**
+     * keystore alias
+     */
+    @Parameter(property = &quot;keystorealias&quot;)
+    private String keystorealias;
+    /**
+     * Timestamp Authority (TSA) URL
+     */
+    @Parameter(property = &quot;tsaurl&quot;)
+    private String tsaurl;
+    /**
+     * Timestamp Authority (TSA) Certificate
+     */
+    @Parameter(property = &quot;tsacert&quot;)
+    private String tsacert;
+
+    /**
+     * Boolean parameter denoting if creation of NBM file shall be skipped or
+     * not. If skipped, just the expanded directory for cluster is created
+     *
+     * @since 3.0
+     */
+    @Parameter(defaultValue = &quot;false&quot;, property = &quot;maven.nbm.skip&quot;)
+    private boolean skipNbm;
+
+    /**
+     * if true, upon installing the NBM the platform app/IDE restart is
+     * requested. Not necessary in most cases.
+     *
+     * @since 3.8
+     */
+    @Parameter(defaultValue = &quot;false&quot;)
+    private boolean requiresRestart;
+
+    /**
+     * Get homepage URL of the module. Is accessible from NetBeans UI upon
+     * installation, should point to place with additional information about the
+     * functionality.
+     *
+     * @since 3.8
+     */
+    @Parameter(defaultValue = &quot;${project.url}&quot;)
+    private String homePageUrl;
+
+    /**
+     * Author of the module. Shown in the Module manager UI.
+     *
+     * @since 3.8
+     */
+    @Parameter(defaultValue = &quot;${project.organization.name}&quot;)
+    private String author;
+
+    /**
+     * Distribution base URL for the NBM at runtime deployment time. Note:
+     * Usefulness of the parameter is questionable, it doesn't allow for mirrors
+     * and usually when downloading the nbm, one already knows the location
+     * anyway. Please note that the netbeans.org Ant scripts put a dummy url
+     * here. The actual correct value used when constructing update site is
+     * explicitly set there. The general assumption there is that all modules
+     * from one update center come from one base URL. Also see
+     * &lt;code&gt;distBase&lt;/code&gt; parameter in auto-update mojo.
+     * &lt;p/&gt;
+     * The value is either a direct http protocol based URL that points to the
+     * location under which nbm file will be located, or
+     * &lt;p/&gt;
+     * it allows to create an update site based on maven repository content. The
+     * later created autoupdate site document can use this information and
+     * compose the application from one or multiple maven repositories.
+     * &lt;br/&gt;
+     * Format: id::layout::url same as in maven-deploy-plugin
+     * &lt;br/&gt;
+     * with the 'default' and 'legacy' layouts. (maven2 vs maven1 layout)
+     * &lt;br/&gt;
+     * If the value doesn't contain :: characters, it's assumed to be the flat
+     * structure and the value is just the URL.
+     *
+     */
+    @Parameter(property = &quot;maven.nbm.distributionURL&quot;)
+    private String distributionUrl;
+
+    /**
+     * name of the license applicable to the NBM. The value should be equal
+     * across modules with the same license. If the user already agreed to the
+     * same license before, he/she won't be asked again to agree and for
+     * multiple one installed at the same time, just one license agreement is
+     * shown. When defined, &lt;code&gt;licenseFile&lt;/code&gt; needs to be defined as
+     * well.
+     *
+     * @since 3.8
+     */
+    @Parameter
+    private String licenseName;
+
+    /**
+     * path to the license agreement file that will be shown when installing the
+     * module. When defined, &lt;code&gt;licenseName&lt;/code&gt; needs to be defined as
+     * well.
+     *
+     * @since 3.8
+     */
+    @Parameter
+    private File licenseFile;
+
+<span class="fc" id="L184">    private static final SimpleDateFormat DATE_FORMAT = new SimpleDateFormat(&quot;yyyy/MM/dd&quot;);</span>
+
+    @Inject
+    public CreateNbmMojo(RepositorySystem repositorySystem, MavenProjectHelper mavenProjectHelper, ProjectDependenciesResolver projectDependenciesResolver, Artifacts artifacts, MavenResourcesFiltering mavenResourcesFiltering) {
+<span class="fc" id="L188">        super(repositorySystem, mavenProjectHelper, projectDependenciesResolver, artifacts, mavenResourcesFiltering);</span>
+<span class="fc" id="L189">    }</span>
+
+    @Override
+    public void execute()
+            throws MojoExecutionException, MojoFailureException {
+<span class="pc bpc" id="L194" title="1 of 2 branches missed.">        if (skipNbm) {</span>
+<span class="nc" id="L195">            getLog().info(&quot;Skipping generation of NBM file.&quot;);</span>
+<span class="nc" id="L196">            return;</span>
+        }
+
+<span class="fc bfc" id="L199" title="All 2 branches covered.">        if (&quot;pom&quot;.equals(project.getPackaging())) {</span>
+<span class="fc" id="L200">            getLog().info(</span>
+<span class="fc" id="L201">                    &quot;Skipping &quot; + project.getId() + &quot;, no nbm:nbm execution for 'pom' packaging&quot;);</span>
+<span class="fc" id="L202">            return;</span>
+        }
+<span class="fc" id="L204">        super.execute();</span>
+
+        // 3. generate nbm
+<span class="fc" id="L207">        File nbmFile = new File(nbmBuildDir, finalName + &quot;.nbm&quot;);</span>
+<span class="fc" id="L208">        MakeNBM nbmTask = (MakeNBM) antProject.createTask(&quot;makenbm&quot;);</span>
+<span class="fc" id="L209">        nbmTask.setFile(nbmFile);</span>
+<span class="fc" id="L210">        nbmTask.setProductDir(clusterDir);</span>
+
+<span class="fc" id="L212">        nbmTask.setModule(&quot;modules&quot; + File.separator + moduleJarName + &quot;.jar&quot;);</span>
+<span class="fc" id="L213">        boolean reqRestart = requiresRestart;</span>
+<span class="pc bpc" id="L214" title="2 of 4 branches missed.">        if (!reqRestart &amp;&amp; module.isRequiresRestart()) {</span>
+<span class="nc" id="L215">            reqRestart = module.isRequiresRestart();</span>
+<span class="nc" id="L216">            getLog().warn(&quot;Module descriptor's requiresRestart field is deprecated, use plugin's configuration in pom.xml&quot;);</span>
+        }
+<span class="fc" id="L218">        nbmTask.setNeedsrestart(Boolean.toString(reqRestart));</span>
+<span class="fc" id="L219">        String moduleAuthor = author;</span>
+<span class="pc bpc" id="L220" title="1 of 2 branches missed.">        if (module.getAuthor() != null) {</span>
+<span class="nc" id="L221">            moduleAuthor = module.getAuthor();</span>
+<span class="nc" id="L222">            getLog().warn(&quot;Module descriptor's author field is deprecated, use plugin's configuration in pom.xml&quot;);</span>
+        }
+<span class="fc" id="L224">        nbmTask.setModuleauthor(moduleAuthor);</span>
+<span class="pc bpc" id="L225" title="5 of 6 branches missed.">        if (keystore != null &amp;&amp; keystorealias != null &amp;&amp; keystorepassword != null) {</span>
+<span class="nc" id="L226">            File ks = new File(keystore);</span>
+<span class="nc bnc" id="L227" title="All 2 branches missed.">            if (!ks.exists()) {</span>
+<span class="nc" id="L228">                getLog().warn(&quot;Cannot find keystore file at &quot; + ks.getAbsolutePath());</span>
+            } else {
+<span class="nc" id="L230">                Signature sig = nbmTask.createSignature();</span>
+<span class="nc" id="L231">                sig.setKeystore(ks);</span>
+<span class="nc" id="L232">                sig.setAlias(keystorealias);</span>
+<span class="nc" id="L233">                sig.setStorepass(keystorepassword);</span>
+<span class="nc bnc" id="L234" title="All 2 branches missed.">                if (tsaurl != null) {</span>
+<span class="nc" id="L235">                    sig.setTsaurl(tsaurl);</span>
+                }
+<span class="nc bnc" id="L237" title="All 2 branches missed.">                if (tsacert != null) {</span>
+<span class="nc" id="L238">                    sig.setTsacert(tsacert);</span>
+                }
+<span class="nc" id="L240">                getLog().debug(&quot;Setup the Ant task to sign the NBM file.&quot;);</span>
+            }
+<span class="pc bpc" id="L242" title="3 of 6 branches missed.">        } else if (keystore != null || keystorepassword != null || keystorealias != null) {</span>
+<span class="nc" id="L243">            getLog().warn(</span>
+                    &quot;If you want to sign the nbm file, you need to define all three keystore related parameters.&quot;);
+        }
+<span class="fc" id="L246">        String licName = licenseName;</span>
+<span class="fc" id="L247">        File licFile = licenseFile;</span>
+<span class="pc bpc" id="L248" title="1 of 2 branches missed.">        if (module.getLicenseName() != null) {</span>
+<span class="nc" id="L249">            licName = module.getLicenseName();</span>
+<span class="nc" id="L250">            getLog().warn(&quot;Module descriptor's licenseName field is deprecated, use plugin's configuration in pom.xml&quot;);</span>
+        }
+<span class="pc bpc" id="L252" title="1 of 2 branches missed.">        if (module.getLicenseFile() != null) {</span>
+<span class="nc" id="L253">            File lf = new File(project.getBasedir(), module.getLicenseFile());</span>
+<span class="nc" id="L254">            licFile = lf;</span>
+<span class="nc" id="L255">            getLog().warn(&quot;Module descriptor's licenseFile field is deprecated, use plugin's configuration in pom.xml&quot;);</span>
+
+        }
+<span class="pc bpc" id="L258" title="3 of 4 branches missed.">        if (licName != null &amp;&amp; licFile != null) {</span>
+<span class="nc bnc" id="L259" title="All 4 branches missed.">            if (!licFile.exists() || !licFile.isFile()) {</span>
+<span class="nc" id="L260">                getLog().warn(&quot;Cannot find license file at &quot; + licFile.getAbsolutePath());</span>
+            } else {
+<span class="nc" id="L262">                Blurb lb = nbmTask.createLicense();</span>
+<span class="nc" id="L263">                lb.setFile(licFile);</span>
+<span class="nc" id="L264">                lb.addText(licName);</span>
+<span class="nc" id="L265">            }</span>
+<span class="pc bpc" id="L266" title="2 of 4 branches missed.">        } else if (licName != null || licFile != null) {</span>
+<span class="nc" id="L267">            getLog().warn(</span>
+                    &quot;To set license for the nbm, you need to specify both licenseName and licenseFile parameters.&quot;);
+        } else {
+<span class="fc" id="L270">            Blurb lb = nbmTask.createLicense();</span>
+<span class="fc" id="L271">            lb.addText(createDefaultLicenseHeader());</span>
+<span class="fc" id="L272">            lb.addText(createDefaultLicenseText());</span>
+        }
+<span class="fc" id="L274">        String hpUrl = homePageUrl;</span>
+<span class="pc bpc" id="L275" title="1 of 2 branches missed.">        if (module.getHomepageUrl() != null) {</span>
+<span class="nc" id="L276">            getLog().warn(&quot;Module descriptor's homePageUrl field is deprecated, use plugin's configuration in pom.xml&quot;);</span>
+<span class="nc" id="L277">            hpUrl = module.getHomepageUrl();</span>
+        }
+<span class="pc bpc" id="L279" title="1 of 2 branches missed.">        if (hpUrl != null) {</span>
+<span class="nc" id="L280">            nbmTask.setHomepage(hpUrl);</span>
+        }
+<span class="fc" id="L282">        String distribUrl = distributionUrl;</span>
+<span class="pc bpc" id="L283" title="1 of 2 branches missed.">        if (module.getDistributionUrl() != null) {</span>
+<span class="nc" id="L284">            distribUrl = module.getDistributionUrl();</span>
+<span class="nc" id="L285">            getLog().warn(&quot;Module descriptor's distributionUrl field is deprecated, use plugin's configuration in pom.xml&quot;);</span>
+        }
+<span class="fc bfc" id="L287" title="All 2 branches covered.">        if (distribUrl != null) {</span>
+<span class="fc" id="L288">            RemoteRepository distRepository = CreateUpdateSiteMojo.getDeploymentRepository(distribUrl);</span>
+<span class="fc" id="L289">            String dist = null;</span>
+<span class="fc bfc" id="L290" title="All 2 branches covered.">            if (distRepository == null) {</span>
+<span class="pc bpc" id="L291" title="1 of 2 branches missed.">                if (!distribUrl.contains(&quot;::&quot;)) {</span>
+<span class="pc bpc" id="L292" title="1 of 2 branches missed.">                    dist = distribUrl + (distribUrl.endsWith(&quot;/&quot;) ? &quot;&quot; : &quot;/&quot;) + nbmFile.getName();</span>
+                }
+            } else {
+<span class="fc" id="L295">                ArtifactType nbmFileType = artifacts.getArtifactType(NbmFileArtifactHandler.NAME);</span>
+<span class="fc" id="L296">                Artifact art = new DefaultArtifact(project.getGroupId(), project.getArtifactId(), null, nbmFileType.getExtension(), project.getVersion(), nbmFileType);</span>
+<span class="pc bpc" id="L297" title="1 of 2 branches missed.">                dist = distRepository.getUrl() + (distRepository.getUrl().endsWith(&quot;/&quot;) ? &quot;&quot; : &quot;/&quot;) + artifacts.pathOf(art);</span>
+
+            }
+<span class="fc" id="L300">            nbmTask.setDistribution(dist);</span>
+<span class="fc" id="L301">        } else {</span>
+<span class="fc" id="L302">            nbmTask.setDistribution(nbmFile.getName());</span>
+        }
+<span class="pc bpc" id="L304" title="1 of 2 branches missed.">        if (!&quot;extra&quot;.equals(cluster)) {</span>
+<span class="nc" id="L305">            nbmTask.setTargetcluster(cluster);</span>
+        }
+        //MNBMODULE-217 avoid using the static DATE_FORMAT variable in MavenNBM.java (in ant harness)
+<span class="fc" id="L308">        nbmTask.setReleasedate(DATE_FORMAT.format(getOutputTimestampOrNow(project)));</span>
+<span class="fc" id="L309">        Path updaterPath = nbmTask.createUpdaterJar();</span>
+        try {
+            // locate a public class from updater to get the path
+<span class="fc" id="L312">            URL url = org.netbeans.updater.XMLUtil.class.getProtectionDomain().getCodeSource().getLocation();</span>
+<span class="fc" id="L313">            updaterPath.setPath(url.getFile());</span>
+<span class="nc" id="L314">        } catch (BuildException e) {</span>
+            // we could continue without having updater
+<span class="nc" id="L316">            getLog().warn(&quot;Could not find updater.jar&quot;);</span>
+<span class="fc" id="L317">        }</span>
+        try {
+<span class="fc" id="L319">            nbmTask.execute();</span>
+<span class="nc" id="L320">        } catch (BuildException e) {</span>
+<span class="nc" id="L321">            throw new MojoExecutionException(&quot;Cannot Generate nbm file:&quot; + e.getMessage(), e);</span>
+<span class="fc" id="L322">        }</span>
+        try {
+<span class="fc" id="L324">            File nbmfile = new File(buildDir, nbmFile.getName());</span>
+<span class="fc" id="L325">            FileUtils.getFileUtils().copyFile(nbmFile, nbmfile);</span>
+<span class="fc" id="L326">            mavenProjectHelper.attachArtifact(project, &quot;nbm-file&quot;, null, nbmfile);</span>
+<span class="nc" id="L327">        } catch (IOException ex) {</span>
+<span class="nc" id="L328">            throw new MojoExecutionException(&quot;Cannot copy nbm to build directory&quot;, ex);</span>
+<span class="fc" id="L329">        }</span>
+<span class="fc" id="L330">    }</span>
+
+    private String createDefaultLicenseHeader() {
+<span class="fc" id="L333">        String organization = &quot;&quot;;</span>
+<span class="fc" id="L334">        Organization org = project.getOrganization();</span>
+<span class="pc bpc" id="L335" title="1 of 2 branches missed.">        if (org != null) {</span>
+<span class="nc" id="L336">            organization = org.getName();</span>
+        }
+<span class="pc bpc" id="L338" title="1 of 2 branches missed.">        if (organization == null) {</span>
+<span class="nc" id="L339">            List&lt;Developer&gt; devs = project.getDevelopers();</span>
+<span class="nc bnc" id="L340" title="All 2 branches missed.">            if (!devs.isEmpty()) {</span>
+<span class="nc" id="L341">                Iterator&lt;Developer&gt; dvs = devs.iterator();</span>
+<span class="nc" id="L342">                String devsString = &quot;&quot;;</span>
+<span class="nc bnc" id="L343" title="All 2 branches missed.">                while (dvs.hasNext()) {</span>
+<span class="nc" id="L344">                    Developer d = dvs.next();</span>
+<span class="nc bnc" id="L345" title="All 2 branches missed.">                    devsString = devsString + &quot;,&quot; + d.getName() != null ? d.getName() : d.getId();</span>
+<span class="nc" id="L346">                }</span>
+<span class="nc" id="L347">                organization = devsString.substring(1);</span>
+            }
+        }
+<span class="pc bpc" id="L350" title="1 of 2 branches missed.">        if (organization == null) {</span>
+<span class="nc" id="L351">            organization = &quot;&quot;; //what's a good default value?</span>
+        }
+<span class="fc" id="L353">        String date = &quot;&quot;;</span>
+<span class="pc bpc" id="L354" title="1 of 2 branches missed.">        if (project.getInceptionYear() != null) {</span>
+<span class="nc" id="L355">            date = project.getInceptionYear();</span>
+        }
+<span class="fc" id="L357">        String year = Integer.toString(Calendar.getInstance().get(Calendar.YEAR));</span>
+<span class="pc bpc" id="L358" title="1 of 2 branches missed.">        if (!year.equals(date)) {</span>
+<span class="pc bpc" id="L359" title="1 of 2 branches missed.">            date = date.isEmpty() ? year : date + &quot;-&quot; + year;</span>
+        }
+<span class="fc" id="L361">        return &quot;Copyright &quot; + organization + &quot; &quot; + date;</span>
+    }
+
+    private String createDefaultLicenseText() {
+<span class="fc" id="L365">        String toRet = &quot;License terms:\n&quot;;</span>
+
+<span class="fc" id="L367">        List&lt;License&gt; licenses = project.getLicenses();</span>
+<span class="pc bpc" id="L368" title="3 of 4 branches missed.">        if (licenses != null &amp;&amp; !licenses.isEmpty()) {</span>
+<span class="nc" id="L369">            Iterator&lt;License&gt; lic = licenses.iterator();</span>
+<span class="nc bnc" id="L370" title="All 2 branches missed.">            while (lic.hasNext()) {</span>
+<span class="nc" id="L371">                License ll = lic.next();</span>
+
+<span class="nc bnc" id="L373" title="All 2 branches missed.">                if (ll.getName() != null) {</span>
+<span class="nc" id="L374">                    toRet = toRet + ll.getName() + &quot; - &quot;;</span>
+                }
+<span class="nc bnc" id="L376" title="All 2 branches missed.">                if (ll.getUrl() != null) {</span>
+<span class="nc" id="L377">                    toRet = toRet + ll.getUrl();</span>
+                }
+<span class="nc bnc" id="L379" title="All 2 branches missed.">                if (lic.hasNext()) {</span>
+<span class="nc" id="L380">                    toRet = toRet + &quot;,\n&quot;;</span>
+                }
+<span class="nc" id="L382">            }</span>
+<span class="nc" id="L383">        } else {</span>
+<span class="fc" id="L384">            toRet = toRet + &quot;Unknown&quot;;</span>
+        }
+<span class="fc" id="L386">        return toRet;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

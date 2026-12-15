@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CreateUpdateSiteMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">CreateUpdateSiteMojo.java</span></div><h1>CreateUpdateSiteMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.File;
+import java.util.Collection;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.inject.Inject;
+
+import org.apache.maven.RepositoryUtils;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.LifecyclePhase;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
+import org.apache.maven.project.MavenProject;
+import org.apache.maven.project.MavenProjectHelper;
+import org.apache.maven.project.ProjectDependenciesResolver;
+import org.apache.netbeans.nbm.handlers.NbmFileArtifactHandler;
+import org.apache.tools.ant.BuildException;
+import org.apache.tools.ant.Project;
+import org.apache.tools.ant.taskdefs.Copy;
+import org.apache.tools.ant.types.FileSet;
+import org.codehaus.plexus.archiver.gzip.GZipArchiver;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.artifact.Artifact;
+import org.eclipse.aether.artifact.ArtifactType;
+import org.eclipse.aether.artifact.DefaultArtifact;
+import org.eclipse.aether.repository.RemoteRepository;
+import org.netbeans.nbbuild.MakeUpdateDesc;
+
+/**
+ * Create the NetBeans auto update site definition.
+ *
+ * @author Milos Kleint
+ *
+ */
+@Mojo(name = &quot;autoupdate&quot;,
+        defaultPhase = LifecyclePhase.PACKAGE,
+        aggregator = true,
+        requiresDependencyResolution = ResolutionScope.RUNTIME)
+public final class CreateUpdateSiteMojo extends AbstractNbmMojo {
+
+    /**
+     * output directory.
+     */
+    @Parameter(required = true, defaultValue = &quot;${project.build.directory}&quot;)
+    private File outputDirectory;
+    /**
+     * autoupdate site xml file name.
+     */
+    @Parameter(defaultValue = &quot;updates.xml&quot;, property = &quot;maven.nbm.updatesitexml&quot;)
+    private String fileName;
+
+    /**
+     * A custom distribution base for the nbms in the update site. If NOT
+     * defined, the update site will use a simple relative URL, which is
+     * generally what you want. Defining it as &quot;auto&quot; will pick up the
+     * distribution URL from each NBM, which is generally wrong. See
+     * &lt;code&gt;distributionUrl&lt;/code&gt; in nbm mojo for what url will be used in
+     * that case.
+     * &lt;p/&gt;
+     * The value is either a direct http protocol based URL that points to the
+     * location under which all nbm files are located, or
+     * &lt;p/&gt;
+     * allows to create an update site based on maven repository content. The
+     * resulting autoupdate site document can be uploaded as tar.gz to
+     * repository as well as attached artifact to the 'nbm-application' project.
+     * &lt;br/&gt;
+     * Format: id::layout::url same as in maven-deploy-plugin
+     * &lt;br/&gt;
+     * with the 'default' and 'legacy' layouts. (maven2 vs maven1 layout)
+     * &lt;br/&gt;
+     * If the value doesn't contain :: characters, it's assumed to be the flat
+     * structure and the value is just the URL.
+     *
+     * @since 3.0 it's also possible to add remote repository as base
+     */
+    @Parameter(defaultValue = &quot;.&quot;, property = &quot;maven.nbm.customDistBase&quot;)
+    private String distBase;
+
+    /**
+     * List of Ant style patterns on artifact GA (groupID:artifactID) that
+     * should be included in the update site. Eg. org.netbeans.* matches all
+     * artifacts with any groupID starting with 'org.netbeans.', org.*:api will
+     * match any artifact with artifactId of 'api' and groupId starting with
+     * 'org.'
+     *
+     * @since 3.14
+     */
+    @Parameter
+    private List&lt;String&gt; updateSiteIncludes;
+
+    @Inject
+    public CreateUpdateSiteMojo(RepositorySystem repositorySystem, MavenProjectHelper mavenProjectHelper, ProjectDependenciesResolver projectDependenciesResolver, Artifacts artifacts) {
+<span class="nc" id="L115">        super(repositorySystem, mavenProjectHelper, projectDependenciesResolver, artifacts);</span>
+<span class="nc" id="L116">    }</span>
+
+    @Override
+    public void execute() throws MojoExecutionException, MojoFailureException {
+<span class="nc" id="L120">        Project antProject = registerNbmAntTasks();</span>
+<span class="nc" id="L121">        File nbmBuildDirFile = new File(outputDirectory, &quot;netbeans_site&quot;);</span>
+<span class="nc bnc" id="L122" title="All 2 branches missed.">        if (!nbmBuildDirFile.exists()) {</span>
+<span class="nc" id="L123">            nbmBuildDirFile.mkdirs();</span>
+        }
+
+<span class="nc" id="L126">        boolean isRepository = false;</span>
+<span class="nc bnc" id="L127" title="All 2 branches missed.">        if (&quot;auto&quot;.equals(distBase)) {</span>
+<span class="nc" id="L128">            distBase = null;</span>
+        }
+<span class="nc" id="L130">        RemoteRepository distRepository = getDeploymentRepository(distBase);</span>
+<span class="nc" id="L131">        String oldDistBase = null;</span>
+<span class="nc bnc" id="L132" title="All 2 branches missed.">        if (distRepository != null) {</span>
+<span class="nc" id="L133">            isRepository = true;</span>
+        } else {
+<span class="nc bnc" id="L135" title="All 4 branches missed.">            if (distBase != null &amp;&amp; !distBase.contains(&quot;::&quot;)) {</span>
+<span class="nc" id="L136">                oldDistBase = distBase;</span>
+            }
+        }
+
+<span class="nc bnc" id="L140" title="All 2 branches missed.">        if (&quot;nbm-application&quot;.equals(project.getPackaging())) {</span>
+<span class="nc" id="L141">            Collection&lt;Artifact&gt; projectArtifacts = RepositoryUtils.toArtifacts(project.getArtifacts());</span>
+<span class="nc bnc" id="L142" title="All 2 branches missed.">            for (Artifact art : projectArtifacts) {</span>
+<span class="nc bnc" id="L143" title="All 2 branches missed.">                if (!matchesIncludes(art)) {</span>
+<span class="nc" id="L144">                    continue;</span>
+                }
+<span class="nc" id="L146">                ArtifactResult res = turnJarToNbmFile(art, project);</span>
+<span class="nc bnc" id="L147" title="All 2 branches missed.">                if (res.hasConvertedArtifact()) {</span>
+<span class="nc" id="L148">                    art = res.getConvertedArtifact();</span>
+                }
+
+<span class="nc bnc" id="L151" title="All 2 branches missed.">                if (artifacts.getArtifactType(art).getId().equals(&quot;nbm-file&quot;)) {</span>
+<span class="nc" id="L152">                    Copy copyTask = (Copy) antProject.createTask(&quot;copy&quot;);</span>
+<span class="nc" id="L153">                    copyTask.setOverwrite(true);</span>
+<span class="nc" id="L154">                    copyTask.setFile(art.getFile());</span>
+<span class="nc bnc" id="L155" title="All 2 branches missed.">                    if (!isRepository) {</span>
+<span class="nc" id="L156">                        copyTask.setFlatten(true);</span>
+<span class="nc" id="L157">                        copyTask.setTodir(nbmBuildDirFile);</span>
+                    } else {
+<span class="nc" id="L159">                        String path = artifacts.pathOf(art);</span>
+<span class="nc" id="L160">                        File f = new File(nbmBuildDirFile, path.replace('/', File.separatorChar));</span>
+<span class="nc" id="L161">                        copyTask.setTofile(f);</span>
+                    }
+                    try {
+<span class="nc" id="L164">                        copyTask.execute();</span>
+<span class="nc" id="L165">                    } catch (BuildException ex) {</span>
+<span class="nc" id="L166">                        throw new MojoExecutionException(&quot;Cannot merge nbm files into autoupdate site&quot;, ex);</span>
+<span class="nc" id="L167">                    }</span>
+
+                }
+<span class="nc bnc" id="L170" title="All 2 branches missed.">                if (res.isOSGiBundle()) {</span>
+                    // TODO check for bundles
+                }
+<span class="nc" id="L173">            }</span>
+<span class="nc" id="L174">            getLog().info(&quot;Created NetBeans module cluster(s) at &quot; + nbmBuildDirFile.getAbsoluteFile());</span>
+
+<span class="nc bnc" id="L176" title="All 2 branches missed.">        } else if (!session.getAllProjects().isEmpty()) {</span>
+
+<span class="nc bnc" id="L178" title="All 2 branches missed.">            for (MavenProject proj : session.getAllProjects()) {</span>
+<span class="nc" id="L179">                File projOutputDirectory = new File(proj.getBuild().getDirectory());</span>
+<span class="nc bnc" id="L180" title="All 2 branches missed.">                if (projOutputDirectory.exists()) {</span>
+<span class="nc" id="L181">                    Copy copyTask = (Copy) antProject.createTask(&quot;copy&quot;);</span>
+<span class="nc bnc" id="L182" title="All 2 branches missed.">                    if (!isRepository) {</span>
+<span class="nc" id="L183">                        FileSet fs = new FileSet();</span>
+<span class="nc" id="L184">                        fs.setDir(projOutputDirectory);</span>
+<span class="nc" id="L185">                        fs.createInclude().setName(&quot;*.nbm&quot;);</span>
+<span class="nc" id="L186">                        copyTask.addFileset(fs);</span>
+<span class="nc" id="L187">                        copyTask.setOverwrite(true);</span>
+<span class="nc" id="L188">                        copyTask.setFlatten(true);</span>
+<span class="nc" id="L189">                        copyTask.setTodir(nbmBuildDirFile);</span>
+<span class="nc" id="L190">                    } else {</span>
+<span class="nc" id="L191">                        boolean has = false;</span>
+<span class="nc" id="L192">                        File[] fls = projOutputDirectory.listFiles();</span>
+<span class="nc bnc" id="L193" title="All 2 branches missed.">                        if (fls != null) {</span>
+<span class="nc bnc" id="L194" title="All 2 branches missed.">                            for (File fl : fls) {</span>
+<span class="nc bnc" id="L195" title="All 2 branches missed.">                                if (fl.getName().endsWith(&quot;.nbm&quot;)) {</span>
+<span class="nc" id="L196">                                    copyTask.setFile(fl);</span>
+<span class="nc" id="L197">                                    has = true;</span>
+<span class="nc" id="L198">                                    break;</span>
+                                }
+                            }
+                        }
+<span class="nc bnc" id="L202" title="All 2 branches missed.">                        if (!has) {</span>
+<span class="nc" id="L203">                            continue;</span>
+                        }
+<span class="nc" id="L205">                        ArtifactType npmFile = artifacts.getArtifactType(NbmFileArtifactHandler.NAME);</span>
+<span class="nc" id="L206">                        Artifact art = new DefaultArtifact(proj.getGroupId(), proj.getArtifactId(), null, npmFile.getExtension(), proj.getVersion(), npmFile);</span>
+<span class="nc" id="L207">                        String path = artifacts.pathOf(art);</span>
+<span class="nc" id="L208">                        File f = new File(nbmBuildDirFile, path.replace('/', File.separatorChar));</span>
+<span class="nc" id="L209">                        copyTask.setTofile(f);</span>
+                    }
+                    try {
+<span class="nc" id="L212">                        copyTask.execute();</span>
+<span class="nc" id="L213">                    } catch (BuildException ex) {</span>
+<span class="nc" id="L214">                        throw new MojoExecutionException(&quot;Cannot merge nbm files into autoupdate site&quot;, ex);</span>
+<span class="nc" id="L215">                    }</span>
+                }
+<span class="nc" id="L217">            }</span>
+        } else {
+<span class="nc" id="L219">            throw new MojoExecutionException(</span>
+                    &quot;This goal only makes sense on reactor projects or project with 'nbm-application' packaging.&quot;);
+
+        }
+<span class="nc" id="L223">        MakeUpdateDesc descTask = (MakeUpdateDesc) antProject.createTask(&quot;updatedist&quot;);</span>
+<span class="nc" id="L224">        File xmlFile = new File(nbmBuildDirFile, fileName);</span>
+<span class="nc" id="L225">        descTask.setDesc(xmlFile);</span>
+<span class="nc bnc" id="L226" title="All 2 branches missed.">        if (oldDistBase != null) {</span>
+<span class="nc" id="L227">            descTask.setDistBase(oldDistBase);</span>
+        }
+<span class="nc bnc" id="L229" title="All 2 branches missed.">        if (distRepository != null) {</span>
+<span class="nc" id="L230">            descTask.setDistBase(distRepository.getUrl());</span>
+        }
+<span class="nc" id="L232">        FileSet fs = new FileSet();</span>
+<span class="nc" id="L233">        fs.setDir(nbmBuildDirFile);</span>
+<span class="nc" id="L234">        fs.createInclude().setName(&quot;**/*.nbm&quot;);</span>
+<span class="nc" id="L235">        descTask.addFileset(fs);</span>
+        try {
+<span class="nc" id="L237">            descTask.execute();</span>
+<span class="nc" id="L238">        } catch (BuildException ex) {</span>
+<span class="nc" id="L239">            throw new MojoExecutionException(&quot;Cannot create autoupdate site xml file&quot;, ex);</span>
+<span class="nc" id="L240">        }</span>
+<span class="nc" id="L241">        getLog().info(&quot;Generated autoupdate site content at &quot; + nbmBuildDirFile.getAbsolutePath());</span>
+
+        try {
+<span class="nc" id="L244">            GZipArchiver gz = new GZipArchiver();</span>
+<span class="nc" id="L245">            gz.addFile(xmlFile, fileName);</span>
+<span class="nc" id="L246">            File gzipped = new File(nbmBuildDirFile, fileName + &quot;.gz&quot;);</span>
+<span class="nc" id="L247">            gz.setDestFile(gzipped);</span>
+<span class="nc" id="L248">            gz.createArchive();</span>
+<span class="nc bnc" id="L249" title="All 2 branches missed.">            if (&quot;nbm-application&quot;.equals(project.getPackaging())) {</span>
+<span class="nc" id="L250">                mavenProjectHelper.attachArtifact(project, &quot;xml.gz&quot;, &quot;updatesite&quot;, gzipped);</span>
+            }
+<span class="nc" id="L252">        } catch (Exception ex) {</span>
+<span class="nc" id="L253">            throw new MojoExecutionException(&quot;Cannot create gzipped version of the update site xml file.&quot;, ex);</span>
+<span class="nc" id="L254">        }</span>
+
+<span class="nc" id="L256">    }</span>
+
+<span class="fc" id="L258">    private static final Pattern ALT_REPO_SYNTAX_PATTERN = Pattern.compile(&quot;(.+)::(.+)::(.+)&quot;);</span>
+
+    static RemoteRepository getDeploymentRepository(String distBase)
+            throws MojoExecutionException, MojoFailureException {
+
+<span class="fc" id="L263">        RemoteRepository repo = null;</span>
+
+<span class="pc bpc" id="L265" title="1 of 2 branches missed.">        if (distBase != null) {</span>
+
+<span class="fc" id="L267">            Matcher matcher = ALT_REPO_SYNTAX_PATTERN.matcher(distBase);</span>
+
+<span class="fc bfc" id="L269" title="All 2 branches covered.">            if (!matcher.matches()) {</span>
+<span class="pc bpc" id="L270" title="1 of 2 branches missed.">                if (!distBase.contains(&quot;::&quot;)) {</span>
+                    //backward compatibility gag.
+<span class="fc" id="L272">                    return null;</span>
+                }
+<span class="nc" id="L274">                throw new MojoFailureException(distBase,</span>
+                        &quot;Invalid syntax for repository.&quot;,
+                        &quot;Invalid syntax for alternative repository. Use \&quot;id::layout::url\&quot;.&quot;);
+            } else {
+<span class="fc" id="L278">                String id = matcher.group(1).trim();</span>
+<span class="fc" id="L279">                String layout = matcher.group(2).trim();</span>
+<span class="fc" id="L280">                String url = matcher.group(3).trim();</span>
+
+<span class="fc" id="L282">                repo = new RemoteRepository.Builder(id, &quot;default&quot;, url).build();</span>
+            }
+        }
+<span class="fc" id="L285">        return repo;</span>
+    }
+
+    private boolean matchesIncludes(Artifact art) {
+<span class="nc bnc" id="L289" title="All 2 branches missed.">        if (updateSiteIncludes != null) {</span>
+<span class="nc" id="L290">            String s = art.getGroupId() + &quot;:&quot; + art.getArtifactId();</span>
+<span class="nc bnc" id="L291" title="All 2 branches missed.">            for (String p : updateSiteIncludes) {</span>
+                //TODO optimize and only do once per execution.
+<span class="nc" id="L293">                p = p.replace(&quot;.&quot;, &quot;\\.&quot;).replace(&quot;*&quot;, &quot;.*&quot;);</span>
+<span class="nc" id="L294">                Pattern patt = Pattern.compile(p);</span>
+<span class="nc bnc" id="L295" title="All 2 branches missed.">                if (patt.matcher(s).matches()) {</span>
+<span class="nc" id="L296">                    return true;</span>
+                }
+<span class="nc" id="L298">            }</span>
+<span class="nc" id="L299">            return false;</span>
+        }
+<span class="nc" id="L301">        return true;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

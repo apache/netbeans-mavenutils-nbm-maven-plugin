@@ -1,0 +1,832 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>NetBeansManifestUpdateMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">NetBeansManifestUpdateMojo.java</span></div><h1>NetBeansManifestUpdateMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.io.Reader;
+import java.net.URL;
+import java.text.BreakIterator;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TimeZone;
+import java.util.regex.Pattern;
+import javax.inject.Inject;
+
+import org.apache.maven.RepositoryUtils;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.LifecyclePhase;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
+import org.apache.maven.project.MavenProject;
+import org.apache.maven.project.MavenProjectHelper;
+import org.apache.maven.project.ProjectDependenciesResolver;
+import org.apache.maven.shared.dependency.analyzer.DefaultClassAnalyzer;
+import org.apache.maven.shared.dependency.analyzer.asm.ASMDependencyAnalyzer;
+import org.apache.netbeans.nbm.model.Dependency;
+import org.apache.netbeans.nbm.model.NetBeansModule;
+import org.apache.netbeans.nbm.utils.ExamineManifest;
+import org.apache.tools.ant.taskdefs.Manifest;
+import org.apache.tools.ant.taskdefs.ManifestException;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.artifact.Artifact;
+import org.eclipse.aether.graph.DependencyNode;
+import org.eclipse.aether.util.artifact.ArtifactIdUtils;
+
+/**
+ * Goal for generating NetBeans module system specific manifest entries, part of
+ * &lt;code&gt;nbm&lt;/code&gt; lifecycle/packaging.
+ *
+ * In order to have the generated manifest picked up by the maven-jar-plugin,
+ * one shall add the following configuration snippet to maven-jar-plugin.
+ *
+ * &lt;pre&gt;
+ * &amp;lt;plugin&amp;gt;
+ *   &amp;lt;groupId&amp;gt;org.apache.maven.plugins&amp;lt;/groupId&amp;gt;
+ *   &amp;lt;artifactId&amp;gt;maven-jar-plugin&amp;lt;/artifactId&amp;gt;
+ *   &amp;lt;version&amp;gt;3.3.0&amp;lt;/version&amp;gt;
+ *   &amp;lt;configuration&amp;gt;
+ *     &amp;lt;archive&amp;gt;
+ *       &amp;lt;manifestFile&amp;gt;${project.build.outputDirectory}/META-INF/MANIFEST.MF&amp;lt;/manifestFile&amp;gt;
+ *     &amp;lt;/archive&amp;gt;
+ *   &amp;lt;/configuration&amp;gt;
+ * &amp;lt;/plugin&amp;gt;
+ * &lt;/pre&gt;
+ *
+ * @author Milos Kleint
+ */
+@Mojo(name = &quot;manifest&quot;,
+        defaultPhase = LifecyclePhase.PROCESS_CLASSES,
+        requiresProject = true,
+        threadSafe = true,
+        requiresDependencyResolution = ResolutionScope.RUNTIME)
+public final class NetBeansManifestUpdateMojo extends AbstractNbmMojo {
+
+    /**
+     * NetBeans module assembly build directory. directory where the the
+     * NetBeans jar and nbm file get constructed.
+     */
+    @Parameter(defaultValue = &quot;${project.build.directory}/nbm&quot;, property = &quot;maven.nbm.buildDir&quot;)
+    private File nbmBuildDir;
+
+    /**
+     * a NetBeans module descriptor containing dependency information and more
+     *
+     * @deprecated all content from the module descriptor can be defined as
+     * plugin configuration now, will be removed in future.
+     */
+    @Deprecated
+    @Parameter(defaultValue = &quot;${basedir}/src/main/nbm/module.xml&quot;)
+    private File descriptor;
+
+    /**
+     * The location of JavaHelp sources for the project. The documentation
+     * itself is expected to be in the directory structure based on codenamebase
+     * of the module. eg. if your codenamebase is
+     * &quot;org.netbeans.modules.apisupport&quot;, then the actual docs files shall go to
+     * ${basedir}/src/main/javahelp/org/netbeans/modules/apisupport/docs.
+     * Obsolete as of NetBeans 7.0 with &amp;#64;HelpSetRegistration.
+     *
+     * @since 2.7
+     */
+    @Parameter(defaultValue = &quot;${basedir}/src/main/javahelp&quot;)
+    private File nbmJavahelpSource;
+
+    /**
+     * Path to manifest file that will be used as base and enhanced with
+     * generated content. Any entry specified in the original file will not be
+     * overwritten
+     *
+     * @since 3.0
+     */
+    @Parameter(required = true, defaultValue = &quot;${basedir}/src/main/nbm/manifest.mf&quot;)
+    private File sourceManifestFile;
+
+    /**
+     * Path to the generated MANIFEST file to use. It will be used by jar:jar
+     * plugin.
+     *
+     * @since 3.0
+     */
+    @Parameter(required = true, readonly = true,
+            defaultValue = &quot;${project.build.outputDirectory}/META-INF/MANIFEST.MF&quot;)
+    private File targetManifestFile;
+
+    /**
+     * Default behaviour is to add module libraries of scope
+     * &lt;code&gt;compile&lt;/code&gt; to the classpath and bundle them with the nbm file.
+     * If set to true, module libraries of scope &lt;code&gt;runtime&lt;/code&gt; will also
+     * be added to the classpath and bundled with the nbm file.
+     */
+    @Parameter(property = &quot;maven.nbm.includeRuntimeModuleLibraries&quot;, defaultValue = &quot;false&quot;)
+    private boolean includeRuntimeModuleLibraries;
+
+    /**
+     * Verify the runtime NetBeans module dependencies and Class-Path items
+     * generated from Maven dependencies. The check is done by matching classes
+     * used in current project. Allowed values for the parameter are
+     * &lt;code&gt;fail&lt;/code&gt;, &lt;code&gt;warn&lt;/code&gt; and &lt;code&gt;skip&lt;/code&gt;. The default
+     * is &lt;code&gt;fail&lt;/code&gt; in which case the validation failure results in a
+     * failed build, in the vast majority of cases the module would fail at
+     * runtime anyway.
+     *
+     * @since 3.0
+     */
+    @Parameter(property = &quot;maven.nbm.verify&quot;, defaultValue = &quot;fail&quot;)
+    private String verifyRuntime;
+
+    private static final String FAIL = &quot;fail&quot;;
+    private static final String WARN = &quot;warn&quot;;
+    private static final String SKIP = &quot;skip&quot;;
+
+    /**
+     * A list of module's public packages. If not defined, no packages are
+     * exported as public. Allowed values are single package names or package
+     * names ending with .* which represent the package and all subpackages.
+     * &lt;p/&gt;
+     * Eg. &quot;org.kleint.milos.api&quot; designates just the one package, while
+     * &quot;org.kleint.milos.spi.*&quot; denotes the spi package an all it's subpackages.
+     *
+     * @since 3.0
+     */
+    @Parameter
+    private List&lt;String&gt; publicPackages;
+
+    /**
+     * When encountering an OSGi bundle among dependencies, the plugin will
+     * generate a direct dependency on the bundle and will not include the
+     * bundle's jar into the nbm. Will only work with NetBeans 6.9+ runtime.
+     * Therefore it is off by default. WARNING: Additionally existing
+     * applications/modules need to check modules wrapping external libraries
+     * for library jars that are also OSGi bundles. Such modules will no longer
+     * include the OSGi bundles as part of the module but will include a modular
+     * dependency on the bundle. Modules depending on these old wrappers shall
+     * depend directly on the bundle, eventually rendering the old library
+     * wrapper module obsolete.
+     *
+     * @since 3.2
+     */
+    @Parameter(defaultValue = &quot;false&quot;)
+    private boolean useOSGiDependencies;
+
+    /**
+     * codename base of the module, uniquely identifying the module within the
+     * NetBeans runtime. usually the package name equivalent. Can include the
+     * major release version. See
+     * &lt;a href=&quot;https://bits.netbeans.org/dev/javadoc/org-openide-modules/org/openide/modules/doc-files/api.html#how-manifest&quot;&gt;
+     * NetBeans Module system docs&lt;/a&gt;
+     *
+     * @since 3.8
+     */
+    @Parameter(defaultValue = &quot;${project.groupId}.${project.artifactId}&quot;)
+    private String codeNameBase;
+
+    /**
+     * List of explicit module dependency declarations overriding the default
+     * specification dependency. Useful when depending on a range of major
+     * versions, depending on implementation version etc.
+     * &lt;p&gt;
+     * The format is:
+     * &lt;pre&gt;
+     * &amp;lt;dependency&amp;gt;
+     *    &amp;lt;id&amp;gt;groupId:artifactId&amp;lt;/id&amp;gt;
+     *    &amp;lt;type&amp;gt;spec|impl|loose&amp;lt;/type&amp;gt;
+     *    &amp;lt;explicitValue&amp;gt;the entire dependency token&amp;lt;/explicitValue&amp;gt;
+     * &amp;lt;/dependency&amp;gt;
+     * &lt;/pre&gt;
+     * &lt;/p&gt;
+     * &lt;p&gt;
+     * where &lt;code&gt;id&lt;/code&gt; is composed of grouId and artifactId of a
+     * dependency defined in effective pom, separated by double colon. This is
+     * mandatory.&lt;/p&gt;
+     * &lt;p&gt;
+     * Then there are 2 exclusively optional fields &lt;code&gt;type&lt;/code&gt; and
+     * &lt;code&gt;explicitValue&lt;/code&gt;, if both are defined
+     * &lt;code&gt;explicitValue&lt;/code&gt; gets applied.
+     * &lt;/p&gt;
+     * &lt;p&gt;
+     * &lt;code&gt;type&lt;/code&gt; values: &lt;code&gt;spec&lt;/code&gt; means specification
+     * dependency.That's the default. &lt;code&gt;impl&lt;/code&gt; means implementation
+     * dependency, only the exact version match will satisfy the constraint.
+     * &lt;code&gt;loose&lt;/code&gt; means loose dependency, no requirement on version, the
+     * module just has to be present. Not very common option.
+     *
+     * @since 3.8
+     */
+    @Parameter
+    private Dependency[] moduleDependencies;
+
+    /**
+     * Deployment type of the module, allowed values are
+     * &lt;code&gt;normal&lt;/code&gt;,&lt;code&gt;eager&lt;/code&gt;,&lt;code&gt;autoload&lt;/code&gt;,
+     * &lt;code&gt;disabled&lt;/code&gt;.
+     * &lt;p&gt;
+     * &lt;code&gt;autoload&lt;/code&gt; - Such a module is automatically enabled when some
+     * other module requires it and automatically disabled otherwise.&lt;/p&gt;
+     * &lt;p&gt;
+     * &lt;code&gt;eager&lt;/code&gt; - This module type gets automatically enabled when all
+     * it's dependencies are satisfied. Disabled otherwise.&lt;/p&gt;
+     * &lt;p&gt;
+     * &lt;code&gt;normal&lt;/code&gt; - This is the default value. This kind of module is
+     * enabled/disabled manually by the user. It installs enabled.&lt;/p&gt;
+     * &lt;p&gt;
+     * &lt;code&gt;disabled&lt;/code&gt; - This kind of module is enabled/disabled manually
+     * by the user. It installs disabled. Since 3.11&lt;/p&gt;
+     *
+     * For details, see
+     * &lt;a href=&quot;https://bits.netbeans.org/dev/javadoc/org-openide-modules/org/openide/modules/doc-files/api.html#enablement&quot;&gt;
+     * Netbeans Module system docs&lt;/a&gt;
+     *
+     * Since 3.14, for autoload and eager modules, we automatically set
+     * AutoUpdate-Show-In-Client manifest entry to false, if not defined already
+     * otherwise in the manifest. See issue
+     * &lt;a href=&quot;http://jira.codehaus.org/browse/MNBMODULE-194&quot;&gt;MNBMODULE-194&lt;/a&gt;
+     *
+     * @since 3.8 (3.14 in manifest goal)
+     */
+    @Parameter(defaultValue = &quot;normal&quot;)
+    private String moduleType;
+
+    @Inject
+    public NetBeansManifestUpdateMojo(RepositorySystem repositorySystem, MavenProjectHelper mavenProjectHelper, ProjectDependenciesResolver projectDependenciesResolver, Artifacts artifacts) {
+<span class="nc" id="L282">        super(repositorySystem, mavenProjectHelper, projectDependenciesResolver, artifacts);</span>
+<span class="nc" id="L283">    }</span>
+
+    /**
+     * execute plugin
+     *
+     * @throws MojoExecutionException if an unexpected problem occurs
+     * @throws MojoFailureException if an expected problem occurs
+     */
+    @Override
+    public void execute()
+            throws MojoExecutionException, MojoFailureException {
+        //need to do this to chekc for javahelp on CP.
+<span class="nc" id="L295">        super.registerNbmAntTasks();</span>
+        NetBeansModule module;
+<span class="nc bnc" id="L297" title="All 4 branches missed.">        if (descriptor != null &amp;&amp; descriptor.exists()) {</span>
+<span class="nc" id="L298">            module = readModuleDescriptor(descriptor);</span>
+<span class="nc" id="L299">            getLog().warn(&quot;descriptor parameter is deprecated, use equivalent mojo parameters instead.&quot;);</span>
+        } else {
+<span class="nc" id="L301">            module = createDefaultDescriptor(project, false);</span>
+        }
+
+<span class="nc" id="L304">        String mtype = moduleType;</span>
+        //same moduleType related code in CreateNetBeansFileStructure.java
+<span class="nc bnc" id="L306" title="All 4 branches missed.">        if (&quot;normal&quot;.equals(mtype) &amp;&amp; module.getModuleType() != null) {</span>
+<span class="nc" id="L307">            mtype = module.getModuleType();</span>
+<span class="nc" id="L308">            getLog().warn(&quot;moduleType in module descriptor is deprecated, use the plugin's parameter moduleType&quot;);</span>
+        }
+<span class="nc bnc" id="L310" title="All 6 branches missed.">        if (!&quot;normal&quot;.equals(mtype) &amp;&amp; !&quot;autoload&quot;.equals(mtype) &amp;&amp; !&quot;eager&quot;.equals(mtype) &amp;&amp; !&quot;disabled&quot;.</span>
+<span class="nc bnc" id="L311" title="All 2 branches missed.">                equals(mtype)) {</span>
+<span class="nc" id="L312">            getLog().error(&quot;Only 'normal,autoload,eager,disabled' are allowed values in the moduleType parameter&quot;);</span>
+        }
+<span class="nc" id="L314">        boolean autoload = &quot;autoload&quot;.equals(mtype);</span>
+<span class="nc" id="L315">        boolean eager = &quot;eager&quot;.equals(mtype);</span>
+
+<span class="nc" id="L317">        String moduleName = codeNameBase;</span>
+<span class="nc bnc" id="L318" title="All 2 branches missed.">        if (module.getCodeNameBase() != null) {</span>
+<span class="nc" id="L319">            moduleName = module.getCodeNameBase();</span>
+<span class="nc" id="L320">            getLog().warn(&quot;codeNameBase in module descriptor is deprecated, use the plugin's parameter codeNameBase&quot;);</span>
+        }
+<span class="nc" id="L322">        moduleName = moduleName.replaceAll(&quot;-&quot;, &quot;.&quot;);</span>
+//&lt;!-- if a NetBeans specific manifest is defined, examine this one, otherwise the already included one.
+// ignoring the case when some of the NetBeans attributes are already defined in the jar and more is included.
+<span class="nc" id="L325">        File specialManifest = sourceManifestFile;</span>
+<span class="nc bnc" id="L326" title="All 2 branches missed.">        File nbmManifest = (module.getManifest() != null ? new File(project.getBasedir(), module.getManifest()) : null);</span>
+<span class="nc bnc" id="L327" title="All 4 branches missed.">        if (nbmManifest != null &amp;&amp; nbmManifest.exists()) {</span>
+            //deprecated, but if actually defined, will use it.
+<span class="nc" id="L329">            specialManifest = nbmManifest;</span>
+        }
+<span class="nc" id="L331">        ExamineManifest examinator = new ExamineManifest(getLog());</span>
+<span class="nc bnc" id="L332" title="All 4 branches missed.">        if (specialManifest != null &amp;&amp; specialManifest.exists()) {</span>
+<span class="nc" id="L333">            examinator.setManifestFile(specialManifest);</span>
+<span class="nc" id="L334">            examinator.checkFile();</span>
+        } else {
+//            examinator.setJarFile( jarFile );
+        }
+
+<span class="nc" id="L339">        getLog().info(&quot;NBM Plugin generates manifest&quot;);</span>
+
+<span class="nc" id="L341">        Manifest manifest = null;</span>
+<span class="nc bnc" id="L342" title="All 4 branches missed.">        if (specialManifest != null &amp;&amp; specialManifest.exists()) {</span>
+<span class="nc" id="L343">            try (Reader reader = new InputStreamReader(new FileInputStream(specialManifest))) {</span>
+<span class="nc" id="L344">                manifest = new Manifest(reader);</span>
+<span class="nc" id="L345">            } catch (IOException exc) {</span>
+<span class="nc" id="L346">                manifest = new Manifest();</span>
+<span class="nc" id="L347">                getLog().warn(&quot;Error reading manifest at &quot; + specialManifest, exc);</span>
+<span class="nc" id="L348">            } catch (ManifestException ex) {</span>
+<span class="nc" id="L349">                getLog().warn(&quot;Error reading manifest at &quot; + specialManifest, ex);</span>
+<span class="nc" id="L350">                manifest = new Manifest();</span>
+<span class="nc" id="L351">            }</span>
+        } else {
+<span class="nc" id="L353">            manifest = new Manifest();</span>
+        }
+<span class="nc" id="L355">        Date date = getOutputTimestampOrNow(project);</span>
+<span class="nc" id="L356">        String specVersion = AdaptNbVersion.adaptVersion(project.getVersion(),</span>
+                AdaptNbVersion.TYPE_SPECIFICATION, date);
+<span class="nc" id="L358">        String implVersion = AdaptNbVersion.adaptVersion(project.getVersion(),</span>
+                AdaptNbVersion.TYPE_IMPLEMENTATION, date);
+<span class="nc" id="L360">        Manifest.Section mainSection = manifest.getMainSection();</span>
+<span class="nc" id="L361">        conditionallyAddAttribute(mainSection,</span>
+                &quot;OpenIDE-Module-Specification-Version&quot;, specVersion);
+<span class="nc" id="L363">        conditionallyAddAttribute(mainSection,</span>
+                &quot;OpenIDE-Module-Implementation-Version&quot;, implVersion);
+<span class="nc bnc" id="L365" title="All 4 branches missed.">        if (autoload || eager) { //MNBMODULE-194</span>
+<span class="nc" id="L366">            conditionallyAddAttribute(mainSection, &quot;AutoUpdate-Show-In-Client&quot;, &quot;false&quot;);</span>
+        }
+<span class="nc" id="L368">        final String timestamp = createTimestamp(date);</span>
+<span class="nc" id="L369">        conditionallyAddAttribute(mainSection, &quot;OpenIDE-Module-Build-Version&quot;,</span>
+                timestamp);
+<span class="nc" id="L371">        String projectCNB = conditionallyAddAttribute(mainSection, &quot;OpenIDE-Module&quot;, moduleName);</span>
+        String packagesValue;
+<span class="nc bnc" id="L373" title="All 4 branches missed.">        if (publicPackages != null &amp;&amp; !publicPackages.isEmpty()) {</span>
+<span class="nc" id="L374">            StringBuilder sb = new StringBuilder();</span>
+<span class="nc bnc" id="L375" title="All 2 branches missed.">            for (String pub : publicPackages) {</span>
+<span class="nc bnc" id="L376" title="All 2 branches missed.">                if (pub == null) { //#MNBMODULE-237</span>
+<span class="nc" id="L377">                    continue;</span>
+                }
+<span class="nc bnc" id="L379" title="All 2 branches missed.">                if (pub.endsWith(&quot;.**&quot;)) {</span>
+                    // well, just sort of wrong value but accept
+<span class="nc" id="L381">                    sb.append(pub);</span>
+<span class="nc bnc" id="L382" title="All 2 branches missed.">                } else if (pub.endsWith(&quot;.*&quot;)) {</span>
+                    //multipackage value
+<span class="nc" id="L384">                    sb.append(pub).append(&quot;*&quot;);</span>
+                } else {
+<span class="nc" id="L386">                    sb.append(pub).append(&quot;.*&quot;);</span>
+                }
+<span class="nc" id="L388">                sb.append(&quot;, &quot;);</span>
+<span class="nc" id="L389">            }</span>
+<span class="nc bnc" id="L390" title="All 2 branches missed.">            if (sb.length() &gt; 1) { //if only item is null, we have empty builder</span>
+<span class="nc" id="L391">                sb.setLength(sb.length() - 2); //cut the last 2 &quot;, &quot; characters</span>
+<span class="nc" id="L392">                packagesValue = sb.toString();</span>
+            } else {
+                // no packages available
+<span class="nc" id="L395">                packagesValue = &quot;-&quot;;</span>
+            }
+<span class="nc" id="L397">        } else {</span>
+            // no packages available
+<span class="nc" id="L399">            packagesValue = &quot;-&quot;;</span>
+        }
+<span class="nc" id="L401">        conditionallyAddAttribute(mainSection, &quot;OpenIDE-Module-Public-Packages&quot;, packagesValue);</span>
+
+        //See https://bits.netbeans.org/dev/javadoc/org-openide-modules/apichanges.html#split-of-openide-jar
+<span class="nc" id="L404">        conditionallyAddAttribute(mainSection, &quot;OpenIDE-Module-Requires&quot;,</span>
+                &quot;org.openide.modules.ModuleFormat1&quot;);
+//        conditionallyAddAttribute(mainSection, &quot;OpenIDE-Module-IDE-Dependencies&quot;, &quot;IDE/1 &gt; 3.40&quot;);
+        // localization items
+<span class="nc bnc" id="L408" title="All 2 branches missed.">        if (!examinator.isLocalized()) {</span>
+<span class="nc" id="L409">            conditionallyAddAttribute(mainSection, &quot;OpenIDE-Module-Display-Category&quot;, project.getGroupId());</span>
+<span class="nc" id="L410">            conditionallyAddAttribute(mainSection, &quot;OpenIDE-Module-Name&quot;, project.getName());</span>
+<span class="nc" id="L411">            conditionallyAddAttribute(mainSection,</span>
+<span class="nc" id="L412">                    &quot;OpenIDE-Module-Short-Description&quot;, shorten(project.getDescription()));</span>
+<span class="nc" id="L413">            conditionallyAddAttribute(mainSection,</span>
+<span class="nc" id="L414">                    &quot;OpenIDE-Module-Long-Description&quot;, project.getDescription());</span>
+        }
+<span class="nc" id="L416">        getLog().debug(&quot;module =&quot; + module);</span>
+
+<span class="nc" id="L418">        DependencyNode treeroot = createDependencyTree(project, includeRuntimeModuleLibraries);</span>
+<span class="nc" id="L419">        Map&lt;Artifact, ExamineManifest&gt; examinerCache = new HashMap&lt;&gt;();</span>
+<span class="nc" id="L420">        List&lt;Artifact&gt; libArtifacts = getLibraryArtifacts(artifacts, treeroot, module, RepositoryUtils.toArtifacts(MavenInfraUtils.getRuntimeArtifacts(project)),</span>
+<span class="nc" id="L421">                examinerCache, getLog(), useOSGiDependencies);</span>
+<span class="nc" id="L422">        List&lt;ModuleWrapper&gt; moduleArtifacts = getModuleDependencyArtifacts(treeroot, module, moduleDependencies,</span>
+<span class="nc" id="L423">                project, examinerCache, libArtifacts, getLog(), useOSGiDependencies);</span>
+<span class="nc" id="L424">        StringBuilder classPath = new StringBuilder();</span>
+<span class="nc" id="L425">        StringBuilder mavenClassPath = new StringBuilder();</span>
+<span class="nc" id="L426">        String dependencies = &quot;&quot;;</span>
+<span class="nc" id="L427">        String depSeparator = &quot; &quot;;</span>
+
+<span class="nc bnc" id="L429" title="All 2 branches missed.">        for (Artifact a : libArtifacts) {</span>
+<span class="nc bnc" id="L430" title="All 2 branches missed.">            if (classPath.length() &gt; 0) {</span>
+<span class="nc" id="L431">                classPath.append(' ');</span>
+            }
+<span class="nc" id="L433">            classPath.append(artifactToClassPathEntry(a, codeNameBase));</span>
+<span class="nc bnc" id="L434" title="All 2 branches missed.">            if (mavenClassPath.length() &gt; 0) {</span>
+<span class="nc" id="L435">                mavenClassPath.append(' ');</span>
+            }
+<span class="nc" id="L437">            mavenClassPath.append(a.getGroupId()).</span>
+<span class="nc" id="L438">                    append(':').</span>
+<span class="nc" id="L439">                    append(a.getArtifactId()).</span>
+<span class="nc" id="L440">                    append(':').</span>
+<span class="nc" id="L441">                    append(a.getBaseVersion());</span>
+
+<span class="nc bnc" id="L443" title="All 4 branches missed.">            if (a.getClassifier() != null &amp;&amp; !a.getClassifier().trim().isEmpty()) {</span>
+<span class="nc" id="L444">                mavenClassPath.append(&quot;:&quot;).append(a.getClassifier());</span>
+            }
+<span class="nc" id="L446">        }</span>
+
+<span class="nc bnc" id="L448" title="All 2 branches missed.">        for (ModuleWrapper wr : moduleArtifacts) {</span>
+<span class="nc bnc" id="L449" title="All 2 branches missed.">            if (wr.transitive) {</span>
+<span class="nc" id="L450">                continue;</span>
+            }
+<span class="nc" id="L452">            Dependency dep = wr.dependency;</span>
+<span class="nc" id="L453">            Artifact artifact = wr.artifact;</span>
+<span class="nc" id="L454">            ExamineManifest depExaminator = examinerCache.get(artifact);</span>
+<span class="nc" id="L455">            String type = dep.getType();</span>
+<span class="nc" id="L456">            String depToken = dep.getExplicitValue();</span>
+<span class="nc bnc" id="L457" title="All 2 branches missed.">            if (depToken == null) {</span>
+<span class="nc bnc" id="L458" title="All 2 branches missed.">                if (&quot;loose&quot;.equals(type)) {</span>
+<span class="nc" id="L459">                    depToken = depExaminator.getModuleWithRelease();</span>
+<span class="nc bnc" id="L460" title="All 2 branches missed.">                } else if (&quot;spec&quot;.equals(type)) {</span>
+<span class="nc" id="L461">                    depToken</span>
+<span class="nc" id="L462">                            = depExaminator.getModuleWithRelease()</span>
+                            + &quot; &gt; &quot;
+<span class="nc bnc" id="L464" title="All 2 branches missed.">                            + (depExaminator.isNetBeansModule() ? depExaminator.getSpecVersion()</span>
+<span class="nc" id="L465">                            : AdaptNbVersion.adaptVersion(depExaminator.getSpecVersion(),</span>
+                                    AdaptNbVersion.TYPE_SPECIFICATION, date));
+<span class="nc bnc" id="L467" title="All 2 branches missed.">                } else if (&quot;impl&quot;.equals(type)) {</span>
+<span class="nc" id="L468">                    depToken</span>
+<span class="nc" id="L469">                            = depExaminator.getModuleWithRelease()</span>
+                            + &quot; = &quot;
+<span class="nc bnc" id="L471" title="All 2 branches missed.">                            + (depExaminator.isNetBeansModule() ? depExaminator.getImplVersion()</span>
+<span class="nc" id="L472">                            : AdaptNbVersion.adaptVersion(depExaminator.getImplVersion(),</span>
+                                    AdaptNbVersion.TYPE_IMPLEMENTATION, date));
+                } else {
+<span class="nc" id="L475">                    throw new MojoExecutionException(</span>
+                            &quot;Wrong type of NetBeans dependency: &quot; + type + &quot; Allowed values are: loose, spec, impl.&quot;);
+                }
+            }
+<span class="nc bnc" id="L479" title="All 2 branches missed.">            if (depToken == null) {</span>
+                //TODO report
+<span class="nc" id="L481">                getLog().error(</span>
+<span class="nc" id="L482">                        &quot;Cannot properly resolve the NetBeans dependency for &quot; + dep.getId());</span>
+            } else {
+<span class="nc" id="L484">                dependencies = dependencies + depSeparator + depToken;</span>
+<span class="nc" id="L485">                depSeparator = &quot;, &quot;;</span>
+            }
+<span class="nc" id="L487">        }</span>
+<span class="nc bnc" id="L488" title="All 2 branches missed.">        if (!verifyRuntime.equalsIgnoreCase(SKIP)) {</span>
+            try {
+<span class="nc" id="L490">                checkModuleClassPath(treeroot, libArtifacts, examinerCache, moduleArtifacts, projectCNB);</span>
+<span class="nc" id="L491">            } catch (IOException ex) {</span>
+<span class="nc" id="L492">                throw new MojoExecutionException(&quot;Error while checking runtime dependencies&quot;, ex);</span>
+<span class="nc" id="L493">            }</span>
+        }
+
+<span class="nc bnc" id="L496" title="All 2 branches missed.">        if (nbmJavahelpSource.exists()) {</span>
+<span class="nc" id="L497">            String moduleJarName = stripVersionFromCodebaseName(moduleName).replace(&quot;.&quot;, &quot;-&quot;);</span>
+<span class="nc" id="L498">            classPath.append(&quot; docs/&quot;).append(moduleJarName).append(&quot;.jar&quot;);</span>
+        }
+
+<span class="nc bnc" id="L501" title="All 2 branches missed.">        if (classPath.length() &gt; 0) {</span>
+<span class="nc" id="L502">            conditionallyAddAttribute(mainSection, &quot;X-Class-Path&quot;, classPath.toString().trim());</span>
+        }
+<span class="nc bnc" id="L504" title="All 2 branches missed.">        if (mavenClassPath.length() &gt; 0) {</span>
+<span class="nc" id="L505">            conditionallyAddAttribute(mainSection, &quot;Maven-Class-Path&quot;, mavenClassPath.toString());</span>
+        }
+<span class="nc bnc" id="L507" title="All 2 branches missed.">        if (dependencies.length() &gt; 0) {</span>
+<span class="nc" id="L508">            conditionallyAddAttribute(mainSection, &quot;OpenIDE-Module-Module-Dependencies&quot;, dependencies);</span>
+        }
+//            if ( librList.size() &gt; 0 )
+//            {
+//                String list = &quot;&quot;;
+//                for ( int i = 0; i &lt; librList.size(); i++ )
+//                {
+//                    list = list + &quot; &quot; + librList.get( i );
+//                }
+//                getLog().warn(
+//                        &quot;Some libraries could not be found in the dependency chain: &quot; + list );
+//            }
+        try {
+<span class="nc bnc" id="L521" title="All 2 branches missed.">            if (!targetManifestFile.exists()) {</span>
+<span class="nc" id="L522">                targetManifestFile.getParentFile().mkdirs();</span>
+<span class="nc" id="L523">                targetManifestFile.createNewFile();</span>
+            }
+<span class="nc" id="L525">        } catch (IOException ex) {</span>
+<span class="nc" id="L526">            throw new MojoExecutionException(ex.getMessage(), ex);</span>
+<span class="nc" id="L527">        }</span>
+<span class="nc" id="L528">        try (PrintWriter writer = new PrintWriter(targetManifestFile, &quot;UTF-8&quot;);) //TODO really UTF-8??</span>
+        {
+<span class="nc" id="L530">            manifest.write(writer);</span>
+<span class="nc" id="L531">        } catch (IOException ex) {</span>
+<span class="nc" id="L532">            throw new MojoExecutionException(ex.getMessage(), ex);</span>
+<span class="nc" id="L533">        }</span>
+<span class="nc" id="L534">    }</span>
+
+    //MNBMODULE-137
+    static String artifactToClassPathEntry(Artifact a, String codenamebase) {
+<span class="fc" id="L538">        return &quot;ext/&quot; + codenamebase + &quot;/&quot; + a.getGroupId().replace('.', '-') + &quot;/&quot; + a.getArtifactId() +</span>
+<span class="pc bpc" id="L539" title="2 of 4 branches missed.">                ((a.getClassifier() != null &amp;&amp; !a.getClassifier().trim().isEmpty()) ? &quot;-&quot; + a.getClassifier() : &quot;&quot;) + &quot;.&quot; + a.getExtension();</span>
+    }
+
+    /**
+     * Create a timestamp for &lt;code&gt;OpenIDE-Module-Build-Version&lt;/code&gt; manifest
+     * entry.
+     *
+     * It's created from the current time and formatted using a UTC timezone
+     * explicitly which makes created timestamp timezone-independent.
+     *
+     * @return timestamp represented as &lt;code&gt;201012292045&lt;/code&gt;
+     */
+    private static String createTimestamp(Date date) {
+<span class="nc" id="L552">        final SimpleDateFormat dateFormat = new SimpleDateFormat(&quot;yyyyMMddHHmm&quot;);</span>
+<span class="nc" id="L553">        dateFormat.setTimeZone(TimeZone.getTimeZone(&quot;UTC&quot;));</span>
+<span class="nc" id="L554">        final String timestamp = dateFormat.format(date);</span>
+<span class="nc" id="L555">        return timestamp;</span>
+    }
+
+    static String stripVersionFromCodebaseName(String cnb) {
+        // it can happen the moduleName is in format org.milos/1
+<span class="fc" id="L560">        String base = cnb;</span>
+<span class="fc" id="L561">        int index = base.indexOf('/');</span>
+<span class="pc bpc" id="L562" title="1 of 2 branches missed.">        if (index &gt; -1) {</span>
+<span class="nc" id="L563">            base = base.substring(0, index).trim();</span>
+        }
+<span class="fc" id="L565">        return base;</span>
+    }
+
+    static String conditionallyAddAttribute(Manifest.Section section, String key, String value) {
+<span class="fc" id="L569">        Manifest.Attribute attr = section.getAttribute(key);</span>
+<span class="pc bpc" id="L570" title="1 of 2 branches missed.">        if (attr == null) {</span>
+<span class="fc" id="L571">            attr = new Manifest.Attribute();</span>
+<span class="fc" id="L572">            attr.setName(key);</span>
+<span class="pc bpc" id="L573" title="1 of 2 branches missed.">            attr.setValue(value != null ? value.replaceAll(&quot;\\s+&quot;, &quot; &quot;).trim() : &quot;&lt;undefined&gt;&quot;);</span>
+            try {
+<span class="fc" id="L575">                section.addConfiguredAttribute(attr);</span>
+<span class="nc" id="L576">            } catch (ManifestException ex) {</span>
+<span class="nc" id="L577">                ex.printStackTrace();</span>
+<span class="fc" id="L578">            }</span>
+        }
+<span class="fc" id="L580">        return attr.getValue();</span>
+    }
+
+    /**
+     * Pick out the first sentence of a paragraph.
+     *
+     * @param paragraph some text (may be null)
+     * @return the first sentence (may be null)
+     */
+    static String shorten(String paragraph) {
+<span class="fc bfc" id="L590" title="All 4 branches covered.">        if (paragraph == null || paragraph.length() == 0) {</span>
+<span class="fc" id="L591">            return null;</span>
+        }
+<span class="fc" id="L593">        BreakIterator breaker = BreakIterator.getSentenceInstance();</span>
+<span class="fc" id="L594">        breaker.setText(paragraph);</span>
+<span class="fc" id="L595">        return paragraph.substring(0, breaker.following(0)).trim();</span>
+    }
+
+//----------------------------------------------------------------------------------
+// classpat checking related.
+//----------------------------------------------------------------------------------
+    private void checkModuleClassPath(DependencyNode treeroot,
+            List&lt;Artifact&gt; libArtifacts,
+            Map&lt;Artifact, ExamineManifest&gt; examinerCache, List&lt;ModuleWrapper&gt; moduleArtifacts,
+            String projectCodeNameBase)
+            throws IOException, MojoExecutionException, MojoFailureException {
+<span class="nc" id="L606">        Set&lt;String&gt; deps = buildProjectDependencyClasses(project, libArtifacts);</span>
+<span class="nc" id="L607">        deps.retainAll(allProjectClasses(project));</span>
+
+<span class="nc" id="L609">        Set&lt;String&gt; own = projectModuleOwnClasses(project, libArtifacts);</span>
+<span class="nc" id="L610">        deps.removeAll(own);</span>
+<span class="nc" id="L611">        CollectModuleLibrariesNodeVisitor visitor = new CollectModuleLibrariesNodeVisitor(artifacts,</span>
+<span class="nc" id="L612">                RepositoryUtils.toArtifacts(MavenInfraUtils.getRuntimeArtifacts(project)), examinerCache, getLog(), treeroot, useOSGiDependencies);</span>
+<span class="nc" id="L613">        treeroot.accept(visitor);</span>
+<span class="nc" id="L614">        Map&lt;String, List&lt;Artifact&gt;&gt; modules = visitor.getDeclaredArtifacts();</span>
+<span class="nc" id="L615">        Map&lt;Artifact, Set&lt;String&gt;&gt; moduleAllClasses = new HashMap&lt;&gt;();</span>
+
+<span class="nc bnc" id="L617" title="All 2 branches missed.">        for (ModuleWrapper wr : moduleArtifacts) {</span>
+<span class="nc bnc" id="L618" title="All 2 branches missed.">            if (modules.containsKey(ArtifactIdUtils.toVersionlessId(wr.artifact))) {</span>
+<span class="nc" id="L619">                ExamineManifest man = examinerCache.get(wr.artifact);</span>
+<span class="nc" id="L620">                List&lt;Artifact&gt; arts = modules.get(ArtifactIdUtils.toVersionlessId(wr.artifact));</span>
+<span class="nc" id="L621">                Set&lt;String&gt;[] classes = visibleModuleClasses(arts, man, wr.dependency, projectCodeNameBase, false);</span>
+<span class="nc" id="L622">                deps.removeAll(classes[0]);</span>
+<span class="nc" id="L623">                moduleAllClasses.put(wr.artifact, classes[1]);</span>
+            }
+<span class="nc" id="L625">        }</span>
+
+        //now we have the classes that are not in public packages of declared modules,
+        //but are being used
+<span class="nc bnc" id="L629" title="All 2 branches missed.">        if (!deps.isEmpty()) {</span>
+<span class="nc" id="L630">            Map&lt;String, List&lt;Artifact&gt;&gt; transmodules = visitor.getTransitiveArtifacts();</span>
+<span class="nc bnc" id="L631" title="All 2 branches missed.">            for (ModuleWrapper wr : moduleArtifacts) {</span>
+<span class="nc bnc" id="L632" title="All 2 branches missed.">                if (transmodules.containsKey(ArtifactIdUtils.toVersionlessId(wr.artifact))) {</span>
+<span class="nc" id="L633">                    ExamineManifest man = examinerCache.get(wr.artifact);</span>
+<span class="nc" id="L634">                    List&lt;Artifact&gt; arts = transmodules.get(ArtifactIdUtils.toVersionlessId(wr.artifact));</span>
+<span class="nc" id="L635">                    Set&lt;String&gt;[] classes = visibleModuleClasses(arts, man, wr.dependency, projectCodeNameBase, true);</span>
+<span class="nc" id="L636">                    classes[0].retainAll(deps);</span>
+<span class="nc bnc" id="L637" title="All 2 branches missed.">                    if (classes[0].size() &gt; 0) {</span>
+<span class="nc bnc" id="L638" title="All 2 branches missed.">                        String module = wr.osgi ? &quot;OSGi bundle&quot; : &quot;module&quot;;</span>
+<span class="nc" id="L639">                        getLog().error(</span>
+<span class="nc" id="L640">                                &quot;Project uses classes from transitive &quot; + module + &quot; &quot; + ArtifactIdUtils.toId(wr.artifact)</span>
+                                + &quot; which will not be accessible at runtime.&quot;);
+<span class="nc" id="L642">                        getLog().info(</span>
+                                &quot;To fix the problem, add this module as direct dependency. &quot;
+                                + &quot;For OSGi bundles that are supposed to be wrapped in NetBeans modules, &quot;
+                                + &quot;use the useOSGiDependencies=false parameter&quot;);
+<span class="nc" id="L646">                        deps.removeAll(classes[0]);</span>
+                    }
+<span class="nc" id="L648">                    classes[1].retainAll(deps);</span>
+<span class="nc bnc" id="L649" title="All 2 branches missed.">                    if (classes[1].size() &gt; 0) {</span>
+<span class="nc" id="L650">                        getLog().info(&quot;Private classes referenced in transitive module: &quot; + Arrays.toString(</span>
+<span class="nc" id="L651">                                classes[1].toArray()));</span>
+<span class="nc" id="L652">                        getLog().error(</span>
+                                &quot;Project depends on packages not accessible at runtime in transitive module &quot; +
+<span class="nc" id="L654">                                ArtifactIdUtils.toId(wr.artifact) + &quot; which will not be accessible at runtime.&quot;);</span>
+<span class="nc" id="L655">                        deps.removeAll(classes[1]);</span>
+                    }
+                }
+<span class="nc" id="L658">            }</span>
+<span class="nc bnc" id="L659" title="All 2 branches missed.">            for (Map.Entry&lt;Artifact, Set&lt;String&gt;&gt; e : moduleAllClasses.entrySet()) {</span>
+<span class="nc" id="L660">                List&lt;String&gt; strs = new ArrayList&lt;&gt;(deps);</span>
+<span class="nc bnc" id="L661" title="All 2 branches missed.">                if (deps.removeAll(e.getValue())) {</span>
+<span class="nc" id="L662">                    strs.retainAll(e.getValue());</span>
+<span class="nc" id="L663">                    getLog().info(&quot;Private classes referenced in module: &quot; + Arrays.toString(strs.toArray()));</span>
+<span class="nc" id="L664">                    getLog().error(&quot;Project depends on packages not accessible at runtime in module &quot; + ArtifactIdUtils.toId(e.getKey()));</span>
+                }
+<span class="nc" id="L666">            }</span>
+<span class="nc bnc" id="L667" title="All 2 branches missed.">            if (verifyRuntime.equalsIgnoreCase(FAIL)) {</span>
+<span class="nc bnc" id="L668" title="All 2 branches missed.">                if (!deps.isEmpty()) {</span>
+<span class="nc" id="L669">                    throw new MojoFailureException(</span>
+                            &quot;Uncategorized problems with NetBeans dependency verification &quot;
+                            + &quot;(maybe MNBMODULE-102 or wrong maven dependency metadata). &quot;
+                            + &quot;Supposedly external classes are used in the project's binaries &quot;
+                            + &quot;but the classes are not found on classpath. Class usages: &quot;
+                            + deps);
+                } else {
+<span class="nc" id="L676">                    throw new MojoFailureException(</span>
+                            &quot;See above for failures in runtime NetBeans dependencies verification.&quot;);
+                }
+            }
+        }
+<span class="nc" id="L681">    }</span>
+
+    /**
+     * The current projects's dependencies, includes classes used in teh module
+     * itself and the classpath libraries as well.
+     *
+     * @param project
+     * @param libraries
+     * @return
+     * @throws java.io.IOException
+     */
+    private Set&lt;String&gt; buildProjectDependencyClasses(MavenProject project, List&lt;Artifact&gt; libraries)
+            throws IOException {
+<span class="nc" id="L694">        Set&lt;String&gt; dependencyClasses = new HashSet&lt;&gt;();</span>
+
+<span class="nc" id="L696">        String outputDirectory = project.getBuild().getOutputDirectory();</span>
+<span class="nc" id="L697">        dependencyClasses.addAll(buildDependencyClasses(outputDirectory));</span>
+
+<span class="nc bnc" id="L699" title="All 2 branches missed.">        for (Artifact lib : libraries) {</span>
+<span class="nc" id="L700">            dependencyClasses.addAll(buildDependencyClasses(lib.getFile().getAbsolutePath()));</span>
+<span class="nc" id="L701">        }</span>
+<span class="nc" id="L702">        return dependencyClasses;</span>
+    }
+
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private Set&lt;String&gt; projectModuleOwnClasses(MavenProject project, List&lt;Artifact&gt; libraries)
+            throws IOException {
+<span class="nc" id="L708">        Set&lt;String&gt; projectClasses = new HashSet&lt;&gt;();</span>
+<span class="nc" id="L709">        DefaultClassAnalyzer analyzer = new DefaultClassAnalyzer();</span>
+
+<span class="nc" id="L711">        String outputDirectory = project.getBuild().getOutputDirectory();</span>
+<span class="nc" id="L712">        URL fl = new File(outputDirectory).toURI().toURL();</span>
+<span class="nc" id="L713">        projectClasses.addAll(analyzer.analyze(fl));</span>
+
+<span class="nc bnc" id="L715" title="All 2 branches missed.">        for (Artifact lib : libraries) {</span>
+<span class="nc" id="L716">            URL url = lib.getFile().toURI().toURL();</span>
+<span class="nc" id="L717">            projectClasses.addAll(analyzer.analyze(url));</span>
+<span class="nc" id="L718">        }</span>
+
+<span class="nc" id="L720">        return projectClasses;</span>
+    }
+
+    /**
+     * complete list of classes on project runtime classpath (excluding jdk bit)
+     *
+     * @param project
+     * @return
+     * @throws java.io.IOException
+     */
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private Set&lt;String&gt; allProjectClasses(MavenProject project)
+            throws IOException {
+<span class="nc" id="L733">        Set&lt;String&gt; projectClasses = new HashSet&lt;&gt;();</span>
+<span class="nc" id="L734">        DefaultClassAnalyzer analyzer = new DefaultClassAnalyzer();</span>
+
+<span class="nc" id="L736">        String outputDirectory = project.getBuild().getOutputDirectory();</span>
+<span class="nc" id="L737">        URL fl = new File(outputDirectory).toURI().toURL();</span>
+<span class="nc" id="L738">        projectClasses.addAll(analyzer.analyze(fl));</span>
+
+<span class="nc" id="L740">        Collection&lt;Artifact&gt; libs = RepositoryUtils.toArtifacts(MavenInfraUtils.getRuntimeArtifacts(project));</span>
+
+<span class="nc bnc" id="L742" title="All 2 branches missed.">        for (Artifact lib : libs) {</span>
+<span class="nc" id="L743">            URL url = lib.getFile().toURI().toURL();</span>
+<span class="nc" id="L744">            projectClasses.addAll(analyzer.analyze(url));</span>
+<span class="nc" id="L745">        }</span>
+
+<span class="nc" id="L747">        return projectClasses;</span>
+    }
+
+    private Set&lt;String&gt;[] visibleModuleClasses(List&lt;Artifact&gt; moduleLibraries,
+            ExamineManifest manifest, Dependency dep, String projectCodeNameBase,
+            boolean transitive)
+            throws IOException, MojoFailureException {
+<span class="nc" id="L754">        Set&lt;String&gt; moduleClasses = new HashSet&lt;&gt;();</span>
+<span class="nc" id="L755">        Set&lt;String&gt; visibleModuleClasses = new HashSet&lt;&gt;();</span>
+<span class="nc" id="L756">        DefaultClassAnalyzer analyzer = new DefaultClassAnalyzer();</span>
+<span class="nc" id="L757">        String type = dep.getType();</span>
+<span class="nc bnc" id="L758" title="All 2 branches missed.">        if (dep.getExplicitValue() != null) {</span>
+<span class="nc bnc" id="L759" title="All 2 branches missed.">            if (dep.getExplicitValue().contains(&quot;=&quot;)) {</span>
+<span class="nc" id="L760">                type = &quot;impl&quot;;</span>
+            }
+        }
+<span class="nc bnc" id="L763" title="All 4 branches missed.">        if (type == null || &quot;loose&quot;.equals(type)) {</span>
+<span class="nc" id="L764">            type = &quot;spec&quot;;</span>
+        }
+
+<span class="nc bnc" id="L767" title="All 2 branches missed.">        for (Artifact lib : moduleLibraries) {</span>
+<span class="nc" id="L768">            URL url = lib.getFile().toURI().toURL();</span>
+<span class="nc" id="L769">            moduleClasses.addAll(analyzer.analyze(url));</span>
+<span class="nc" id="L770">        }</span>
+
+<span class="nc bnc" id="L772" title="All 2 branches missed.">        if (&quot;spec&quot;.equals(type)) {</span>
+<span class="nc" id="L773">            String cnb = stripVersionFromCodebaseName(projectCodeNameBase);</span>
+<span class="nc bnc" id="L774" title="All 6 branches missed.">            if (!transitive &amp;&amp; manifest.hasFriendPackages() &amp;&amp; !manifest.getFriends().contains(cnb)) {</span>
+<span class="nc" id="L775">                String message = &quot;Module has friend dependency on &quot; + manifest.getModule()</span>
+                        + &quot; but is not listed as a friend.&quot;;
+<span class="nc bnc" id="L777" title="All 2 branches missed.">                if (verifyRuntime.equalsIgnoreCase(FAIL)) {</span>
+<span class="nc" id="L778">                    throw new MojoFailureException(message);</span>
+                } else {
+<span class="nc" id="L780">                    getLog().warn(message);</span>
+                }
+            }
+<span class="nc" id="L783">            List&lt;Pattern&gt; compiled = createCompiledPatternList(manifest.getPackages());</span>
+<span class="nc bnc" id="L784" title="All 4 branches missed.">            if (useOSGiDependencies &amp;&amp; manifest.isOsgiBundle()) {</span>
+                // TODO how to extract the public packages in osgi bundles easily..
+<span class="nc" id="L786">                compiled = Collections.singletonList(Pattern.compile(&quot;(.+)&quot;));</span>
+            }
+<span class="nc bnc" id="L788" title="All 2 branches missed.">            for (String clazz : moduleClasses) {</span>
+<span class="nc bnc" id="L789" title="All 2 branches missed.">                for (Pattern patt : compiled) {</span>
+<span class="nc bnc" id="L790" title="All 2 branches missed.">                    if (patt.matcher(clazz).matches()) {</span>
+<span class="nc" id="L791">                        visibleModuleClasses.add(clazz);</span>
+<span class="nc" id="L792">                        break;</span>
+                    }
+<span class="nc" id="L794">                }</span>
+<span class="nc" id="L795">            }</span>
+
+<span class="nc bnc" id="L797" title="All 2 branches missed.">        } else if (&quot;impl&quot;.equals(type)) {</span>
+<span class="nc" id="L798">            visibleModuleClasses.addAll(moduleClasses);</span>
+        } else {
+            //HUH?
+<span class="nc" id="L801">            throw new MojoFailureException(&quot;Wrong type of module dependency &quot; + type);</span>
+        }
+
+<span class="nc" id="L804">        return new Set[]{</span>
+            visibleModuleClasses,
+            moduleClasses
+        };
+    }
+
+    static List&lt;Pattern&gt; createCompiledPatternList(List&lt;String&gt; packages) {
+<span class="fc" id="L811">        List&lt;Pattern&gt; toRet = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L812" title="All 2 branches covered.">        for (String token : packages) {</span>
+<span class="fc bfc" id="L813" title="All 2 branches covered.">            if (token.endsWith(&quot;.**&quot;)) {</span>
+<span class="fc" id="L814">                String patt = &quot;^&quot; + Pattern.quote(token.substring(0, token.length() - 2)) + &quot;(.+)&quot;;</span>
+<span class="fc" id="L815">                toRet.add(0, Pattern.compile(patt));</span>
+<span class="fc" id="L816">            } else {</span>
+<span class="fc" id="L817">                String patt = &quot;^&quot; + Pattern.quote(token.substring(0, token.length() - 1)) + &quot;([^\\.]+)&quot;;</span>
+<span class="fc" id="L818">                toRet.add(Pattern.compile(patt));</span>
+            }
+<span class="fc" id="L820">        }</span>
+<span class="fc" id="L821">        return toRet;</span>
+    }
+
+    @SuppressWarnings(&quot;unchecked&quot;)
+    private Set&lt;String&gt; buildDependencyClasses(String path)
+            throws IOException {
+<span class="nc" id="L827">        URL url = new File(path).toURI().toURL();</span>
+<span class="nc" id="L828">        ASMDependencyAnalyzer dependencyAnalyzer = new ASMDependencyAnalyzer();</span>
+<span class="nc" id="L829">        return dependencyAnalyzer.analyze(url);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

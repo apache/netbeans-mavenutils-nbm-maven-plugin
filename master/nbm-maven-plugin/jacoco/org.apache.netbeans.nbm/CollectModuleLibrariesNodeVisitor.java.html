@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CollectModuleLibrariesNodeVisitor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">CollectModuleLibrariesNodeVisitor.java</span></div><h1>CollectModuleLibrariesNodeVisitor.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.logging.Log;
+import org.apache.netbeans.nbm.utils.ExamineManifest;
+import org.eclipse.aether.artifact.Artifact;
+import org.eclipse.aether.graph.DependencyNode;
+import org.eclipse.aether.util.artifact.ArtifactIdUtils;
+
+/**
+ * A dependency node visitor that collects visited nodes that are known
+ * libraries or are children of known libraries
+ *
+ * @author Milos Kleint
+ */
+public class CollectModuleLibrariesNodeVisitor extends DependencyVisitorSupport {
+
+    /**
+     * The collected list of nodes.
+     */
+    private final Map&lt;String, List&lt;Artifact&gt;&gt; directNodes;
+
+    private final Map&lt;String, List&lt;Artifact&gt;&gt; transitiveNodes;
+
+    private final Map&lt;String, Artifact&gt; artifacts;
+
+    private final Map&lt;Artifact, ExamineManifest&gt; examinerCache;
+
+    private final DependencyNode root;
+
+<span class="nc" id="L57">    private final Deque&lt;String&gt; currentModule = new ArrayDeque&lt;&gt;();</span>
+
+    private static final String LIB_ID = &quot;!@#$%^&amp;ROOT&quot;;
+
+    private final boolean useOSGiDependencies;
+
+    private MojoExecutionException throwable;
+
+    /**
+     * Creates a dependency node visitor that collects visited nodes for further
+     * processing.
+     *
+     * @param runtimeArtifacts list of runtime artifacts
+     * @param examinerCache cache of netbeans manifest for artifacts
+     * @param log mojo logger
+     * @param root dependency to start collect with
+     * @param useOSGiDependencies whether to allow osgi dependencies or not
+     */
+    public CollectModuleLibrariesNodeVisitor(Artifacts helper,
+            Collection&lt;Artifact&gt; runtimeArtifacts, Map&lt;Artifact, ExamineManifest&gt; examinerCache,
+            Log log, DependencyNode root, boolean useOSGiDependencies) {
+<span class="nc" id="L78">        super(log, helper);</span>
+<span class="nc" id="L79">        directNodes = new HashMap&lt;&gt;();</span>
+<span class="nc" id="L80">        transitiveNodes = new HashMap&lt;&gt;();</span>
+<span class="nc" id="L81">        artifacts = new HashMap&lt;&gt;();</span>
+<span class="nc bnc" id="L82" title="All 2 branches missed.">        for (Artifact a : runtimeArtifacts) {</span>
+<span class="nc" id="L83">            artifacts.put(ArtifactIdUtils.toVersionlessId(a), a);</span>
+<span class="nc" id="L84">        }</span>
+<span class="nc" id="L85">        this.examinerCache = examinerCache;</span>
+<span class="nc" id="L86">        this.root = root;</span>
+<span class="nc" id="L87">        this.useOSGiDependencies = useOSGiDependencies;</span>
+<span class="nc" id="L88">    }</span>
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public boolean visitEnter(DependencyNode node) {
+<span class="nc bnc" id="L95" title="All 2 branches missed.">        if (throwable != null) {</span>
+<span class="nc" id="L96">            return false;</span>
+        }
+<span class="nc bnc" id="L98" title="All 2 branches missed.">        if (root == node) {</span>
+<span class="nc" id="L99">            return true;</span>
+        }
+        try {
+<span class="nc" id="L102">            Artifact artifact = node.getArtifact();</span>
+<span class="nc bnc" id="L103" title="All 2 branches missed.">            if (!artifacts.containsKey(ArtifactIdUtils.toVersionlessId(artifact))) {</span>
+                //ignore non-runtime stuff..
+<span class="nc" id="L105">                return false;</span>
+            }
+            // somehow the transitive artifacts in the  tree are not always resolved?
+<span class="nc" id="L108">            artifact = artifacts.get(ArtifactIdUtils.toVersionlessId(artifact));</span>
+
+<span class="nc" id="L110">            ExamineManifest depExaminator = examinerCache.get(artifact);</span>
+<span class="nc bnc" id="L111" title="All 2 branches missed.">            if (depExaminator == null) {</span>
+<span class="nc" id="L112">                depExaminator = new ExamineManifest(log);</span>
+<span class="nc" id="L113">                depExaminator.setArtifactFile(artifact.getFile());</span>
+<span class="nc" id="L114">                depExaminator.checkFile();</span>
+<span class="nc" id="L115">                examinerCache.put(artifact, depExaminator);</span>
+            }
+<span class="nc bnc" id="L117" title="All 6 branches missed.">            if (depExaminator.isNetBeansModule() || (useOSGiDependencies &amp;&amp; depExaminator.isOsgiBundle())) {</span>
+<span class="nc" id="L118">                currentModule.addFirst(ArtifactIdUtils.toVersionlessId(artifact));</span>
+<span class="nc" id="L119">                List&lt;Artifact&gt; arts = new ArrayList&lt;&gt;();</span>
+<span class="nc" id="L120">                arts.add(artifact);</span>
+<span class="nc bnc" id="L121" title="All 2 branches missed.">                if (currentModule.size() == 1) {</span>
+<span class="nc" id="L122">                    directNodes.put(currentModule.peekFirst(), arts);</span>
+                } else {
+<span class="nc" id="L124">                    transitiveNodes.put(currentModule.peekFirst(), arts);</span>
+                }
+<span class="nc" id="L126">                return true;</span>
+            }
+<span class="nc bnc" id="L128" title="All 2 branches missed.">            if (!currentModule.isEmpty()) {</span>
+                ////MNBMODULE-95 we are only interested in the module owned libraries
+<span class="nc bnc" id="L130" title="All 2 branches missed.">                if (!currentModule.peekFirst().startsWith(LIB_ID)</span>
+<span class="nc bnc" id="L131" title="All 2 branches missed.">                        &amp;&amp; matchesLibrary(artifact, node.getDependency().getScope(), Collections.emptyList(), depExaminator,</span>
+                                        useOSGiDependencies)) {
+<span class="nc bnc" id="L133" title="All 2 branches missed.">                    if (currentModule.size() == 1) {</span>
+<span class="nc" id="L134">                        directNodes.get(currentModule.peekFirst()).add(artifact);</span>
+                    } else {
+<span class="nc" id="L136">                        transitiveNodes.get(currentModule.peekFirst()).add(artifact);</span>
+                    }
+                    // if a library, iterate to it's child nodes.
+<span class="nc" id="L139">                    return true;</span>
+                }
+            } else {
+                //MNBMODULE-95 we check the non-module dependencies to see if they
+                // depend on modules/bundles. these bundles are transitive, so
+                // we add the root module as the first currentModule to keep
+                //any bundle/module underneath it as transitive
+<span class="nc" id="L146">                currentModule.addFirst(LIB_ID + ArtifactIdUtils.toVersionlessId(artifact));</span>
+            }
+<span class="nc" id="L148">        } catch (MojoExecutionException mojoExecutionException) {</span>
+<span class="nc" id="L149">            throwable = mojoExecutionException;</span>
+<span class="nc" id="L150">        }</span>
+<span class="nc" id="L151">        return true;</span>
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    @Override
+    public boolean visitLeave(DependencyNode node) {
+<span class="nc bnc" id="L159" title="All 2 branches missed.">        if (throwable != null) {</span>
+<span class="nc" id="L160">            return false;</span>
+        }
+<span class="nc bnc" id="L162" title="All 2 branches missed.">        if (!currentModule.isEmpty()</span>
+<span class="nc bnc" id="L163" title="All 2 branches missed.">                &amp;&amp; (currentModule.peekFirst().equals(ArtifactIdUtils.toVersionlessId(node.getArtifact()))</span>
+<span class="nc bnc" id="L164" title="All 2 branches missed.">                || currentModule.peekFirst().equals(LIB_ID + ArtifactIdUtils.toVersionlessId(node.getArtifact())))) {</span>
+<span class="nc" id="L165">            currentModule.removeFirst();</span>
+        }
+<span class="nc" id="L167">        return true;</span>
+    }
+
+    /**
+     * modules declared in the project's pom
+     *
+     * @return a map of module artifact lists, key is the dependencyConflictId
+     * @throws MojoExecutionException if an unexpected problem occurs
+     */
+    public Map&lt;String, List&lt;Artifact&gt;&gt; getDeclaredArtifacts()
+            throws MojoExecutionException {
+<span class="nc bnc" id="L178" title="All 2 branches missed.">        if (throwable != null) {</span>
+<span class="nc" id="L179">            throw throwable;</span>
+        }
+<span class="nc" id="L181">        return directNodes;</span>
+    }
+
+    /**
+     * modules that were picked up transitively
+     *
+     * @return a map of module artifact lists, key is the dependencyConflictId
+     * @throws MojoExecutionException if an unexpected problem occurs
+     */
+    public Map&lt;String, List&lt;Artifact&gt;&gt; getTransitiveArtifacts()
+            throws MojoExecutionException {
+<span class="nc bnc" id="L192" title="All 2 branches missed.">        if (throwable != null) {</span>
+<span class="nc" id="L193">            throw throwable;</span>
+        }
+<span class="nc" id="L195">        return transitiveNodes;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

@@ -1,0 +1,7 @@
+GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED,COMPLEXITY_MISSED,COMPLEXITY_COVERED,METHOD_MISSED,METHOD_COVERED
+Apache NetBeans Maven Utilities - NB Repository Plugin,org.apache.netbeans.utilities.nb_repository_plugin,HelpMojo,773,0,112,0,156,0,72,0,16,0
+Apache NetBeans Maven Utilities - NB Repository Plugin,org.apache.netbeans.nbm.repository,PopulateRepositoryMojo.ModuleWrapper,74,0,6,0,21,0,15,0,12,0
+Apache NetBeans Maven Utilities - NB Repository Plugin,org.apache.netbeans.nbm.repository,PopulateRepositoryMojo.ExternalsWrapper,28,0,0,0,12,0,8,0,8,0
+Apache NetBeans Maven Utilities - NB Repository Plugin,org.apache.netbeans.nbm.repository,PopulateRepositoryMojo.NullOutputStream,1,0,0,0,1,0,1,0,1,0
+Apache NetBeans Maven Utilities - NB Repository Plugin,org.apache.netbeans.nbm.repository,PopulateRepositoryMojo.ModuleWrapperMaven,14,0,0,0,4,0,2,0,2,0
+Apache NetBeans Maven Utilities - NB Repository Plugin,org.apache.netbeans.nbm.repository,PopulateRepositoryMojo,1946,192,193,11,457,44,106,12,8,8

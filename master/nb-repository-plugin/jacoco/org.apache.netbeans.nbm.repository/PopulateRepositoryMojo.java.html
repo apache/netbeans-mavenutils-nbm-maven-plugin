@@ -1,0 +1,1152 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>PopulateRepositoryMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NB Repository Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm.repository</a> &gt; <span class="el_source">PopulateRepositoryMojo.java</span></div><h1>PopulateRepositoryMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm.repository;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.math.BigInteger;
+import java.nio.file.Files;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.StringTokenizer;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarInputStream;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.inject.Inject;
+import org.apache.maven.artifact.handler.ArtifactHandler;
+import org.apache.maven.artifact.handler.manager.ArtifactHandlerManager;
+import org.apache.maven.execution.MavenSession;
+import org.apache.maven.model.Dependency;
+import org.apache.maven.model.Model;
+import org.apache.maven.model.Parent;
+import org.apache.maven.model.io.xpp3.MavenXpp3Writer;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.netbeans.nbm.utils.AbstractNetbeansMojo;
+import org.apache.netbeans.nbm.utils.ExamineManifest;
+import org.apache.tools.ant.BuildException;
+import org.apache.tools.ant.Project;
+import org.apache.tools.ant.taskdefs.Input;
+import org.apache.tools.ant.taskdefs.PathConvert;
+import org.apache.tools.ant.types.FileSet;
+import org.codehaus.plexus.util.IOUtil;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.RequestTrace;
+import org.eclipse.aether.artifact.Artifact;
+import org.eclipse.aether.artifact.DefaultArtifact;
+import org.eclipse.aether.deployment.DeployRequest;
+import org.eclipse.aether.deployment.DeploymentException;
+import org.eclipse.aether.installation.InstallRequest;
+import org.eclipse.aether.installation.InstallationException;
+import org.eclipse.aether.repository.RemoteRepository;
+import org.eclipse.aether.resolution.ArtifactRequest;
+import org.eclipse.aether.resolution.ArtifactResolutionException;
+import org.eclipse.aether.resolution.ArtifactResult;
+import org.eclipse.aether.util.artifact.SubArtifact;
+
+/**
+ * A goal for identifying NetBeans modules from the installation and populating
+ * the local repository with them. Optionally you can also deploy to a remote
+ * repository.
+ * &lt;p&gt;
+ * If you are looking for an existing remote repository for NetBeans artifacts,
+ * check out &lt;a href=&quot;https://search.maven.org/&quot;&gt;Maven Central&lt;/a&gt;.
+ * &lt;a href=&quot;https://netbeans.apidesign.org/maven2/&quot;&gt;https://netbeans.apidesign.org/maven2/&lt;/a&gt;,
+ * contains contains API artifacts for older NetBeans releases.
+ * &lt;a href=&quot;https://repository.apache.org/content/groups/snapshots&quot;&gt;https://repository.apache.org/content/groups/snapshots&lt;/a&gt;
+ * may also be used for &lt;code&gt;dev-SNAPSHOT&lt;/code&gt; artifacts if you wish to test
+ * development builds.
+ * &lt;/p&gt;
+ * &lt;p&gt;
+ * See this &lt;a href=&quot;repository.html&quot;&gt;HOWTO&lt;/a&gt; on how to generate the NetBeans
+ * binaries required by this goal.
+ * &lt;/p&gt;
+ *
+ * @author Milos Kleint
+ */
+@Mojo(name = &quot;populate&quot;, aggregator = true, requiresProject = false)
+public class PopulateRepositoryMojo
+        extends AbstractNetbeansMojo {
+
+    private static final String GROUP_API = &quot;.api&quot;;
+    private static final String GROUP_IMPL = &quot;.modules&quot;;
+    private static final String GROUP_EXTERNAL = &quot;.external&quot;;
+    private static final String GROUP_CLUSTER = &quot;.cluster&quot;;
+
+    /**
+     * a prefix for groupId of generated content, eg. for org.netbeans value
+     * will generate org.netbeans.cluster groupId for clusters and
+     * org.netbeans.modules for module artifacts.
+     *
+     * @since 1.2
+     */
+    @Parameter(property = &quot;groupIdPrefix&quot;, defaultValue = &quot;org.netbeans&quot;)
+    private String groupIdPrefix;
+
+    /**
+     * an url where to deploy the NetBeans artifacts. Optional, if not
+     * specified, the artifacts will be only installed in local repository, if
+     * you need to give credentials to access remote repo, the id of the server
+     * is hardwired to &quot;netbeans&quot;.
+     */
+    @Parameter(property = &quot;deployUrl&quot;)
+    private String deployUrl;
+
+    /**
+     * an string id representing the server
+     */
+    @Parameter(defaultValue = &quot;netbeans&quot;, property = &quot;deployId&quot;)
+    private String deployId;
+
+    /**
+     * By default the generated metadata is installed in local repository.
+     * Setting this parameter to false will avoid installing the bits. Only
+     * meaningful together with a defined &quot;deployUrl&quot; parameter.
+     *
+     * @since 3.0
+     */
+    @Parameter(defaultValue = &quot;false&quot;, property = &quot;skipInstall&quot;)
+    private boolean skipLocalInstall;
+
+    /**
+     * Location of NetBeans installation
+     */
+    @Parameter(property = &quot;netbeansInstallDirectory&quot;, required = true)
+    protected File netbeansInstallDirectory;
+
+    /**
+     * If you want to install/deploy also NetBeans api javadocs, download the
+     * javadoc zip file from netbeans.org expand it to a directory, it should
+     * contain multiple zip files. Define this parameter as absolute path to the
+     * zip files folder.
+     *
+     */
+    @Parameter(property = &quot;netbeansJavadocDirectory&quot;)
+    protected File netbeansJavadocDirectory;
+
+    /**
+     * Assumes a folder with &amp;lt;code-name-base&amp;gt;.zip files containing sources
+     * for modules.
+     */
+    @Parameter(property = &quot;netbeansSourcesDirectory&quot;)
+    protected File netbeansSourcesDirectory;
+
+    /**
+     * If defined, will match the nbm files found in the designated folder with
+     * the modules and upload the nbm file next to the module jar in local and
+     * remote repositories.
+     *
+     * Assumes a folder with &amp;lt;code-name-base&amp;gt;.nbm files containing nbm
+     * files for modules.
+     *
+     * @since 3.0
+     */
+    @Parameter(property = &quot;netbeansNbmDirectory&quot;, required = true)
+    protected File netbeansNbmDirectory;
+
+    /**
+     * When specified, will force all modules to have the designated version.
+     * Good when depending on releases. Then you would for example specify
+     * RELEASE50 in this parameter and all modules get this version in the
+     * repository. If not defined, the maven version is derived from the
+     * OpenIDE-Module-Specification-Version manifest attribute.
+     * &lt;p&gt;
+     * Highly Recommended!
+     * &lt;/p&gt;
+     */
+    @Parameter(property = &quot;forcedVersion&quot;)
+    protected String forcedVersion;
+
+    /**
+     * When specified it points to a file containing a merge of all
+     * binaries-list sha1;coordinate;module Any dependencies not found this way,
+     * will be generated with a unique id under the org.netbeans.external
+     * groupId.
+     * &lt;p/&gt;
+     * @since 1.16
+     */
+    @Parameter(property = &quot;externallist&quot;)
+    private File externallist;
+
+    /**
+     * Whether to create cluster POMs in the {@code org.netbeans.cluster} group.
+     * Only meaningful when {@code forcedVersion} is defined.
+     *
+     * @since 3.7
+     */
+    @Parameter(defaultValue = &quot;true&quot;, property = &quot;defineCluster&quot;)
+    private boolean defineCluster;
+
+    /**
+     * Optional remote repository to use for inspecting remote dependencies.
+     * This may be used to populate just part of an installation, when base
+     * modules are already available in Maven format. Currently only supported
+     * when {@code forcedVersion} is defined.
+     *
+     * @since 3.7
+     */
+    @Parameter(property = &quot;dependencyRepositoryUrl&quot;)
+    private String dependencyRepositoryUrl;
+
+    /**
+     * Repository ID to use when inspecting remote dependencies. Only meaningful
+     * when {@code dependencyRepositoryUrl} is defined.
+     *
+     * @since 3.7
+     */
+    @Parameter(defaultValue = &quot;temp&quot;, property = &quot;dependencyRepositoryId&quot;)
+    private String dependencyRepositoryId;
+
+    /**
+     * Number of times to retry a failed deployment. A value of {@code 0} means
+     * a single attempt with no retries (the default). Must be at least {@code 0}.
+     *
+     * @since 15.0
+     */
+    @Parameter(defaultValue = &quot;0&quot;, property = &quot;retryFailedDeploymentCount&quot;)
+    private int retryFailedDeploymentCount;
+
+    /**
+     * Colon separated artefact coordinate groupId:artefactId:version that
+     * represent parent to be used
+     *
+     * @since 1.4
+     */
+    @Parameter(property = &quot;parentGAV&quot;, required = false)
+    private String parentGAV;
+
+    /**
+     * Maven session.
+     */
+    @Parameter(required = true, readonly = true, defaultValue = &quot;${session}&quot;)
+    protected MavenSession session;
+
+    /**
+     * Repository system.
+     */
+    private RepositorySystem repositorySystem;
+
+    /**
+     * Maven ArtifactHandlerManager
+     *
+     */
+    private ArtifactHandlerManager artifactHandlerManager;
+
+    // parent handler in case we have one
+<span class="fc" id="L268">    private Parent artefactParent = null;</span>
+
+    @Inject
+<span class="fc" id="L271">    public PopulateRepositoryMojo(ArtifactHandlerManager artifactHandlerManager, RepositorySystem repositorySystem) {</span>
+<span class="fc" id="L272">        this.artifactHandlerManager = artifactHandlerManager;</span>
+<span class="fc" id="L273">        this.repositorySystem = repositorySystem;</span>
+<span class="fc" id="L274">    }</span>
+
+    @Override
+    public void execute()
+            throws MojoExecutionException {
+<span class="nc" id="L279">        getLog().info(&quot;Populate repository with NetBeans modules&quot;);</span>
+<span class="nc" id="L280">        Project antProject = antProject();</span>
+<span class="nc" id="L281">        RemoteRepository deploymentRepository = null;</span>
+
+<span class="nc bnc" id="L283" title="All 2 branches missed.">        if (parentGAV != null) {</span>
+            // populate artefactParent
+<span class="nc" id="L285">            artefactParent = new Parent();</span>
+<span class="nc" id="L286">            String[] split = parentGAV.split(&quot;:&quot;);</span>
+<span class="nc bnc" id="L287" title="All 2 branches missed.">            if (split.length != 3) {</span>
+<span class="nc" id="L288">                throw new MojoExecutionException(</span>
+                        &quot;parentGAV should respect the following format groupId:artefactId:version&quot;);
+            }
+<span class="nc" id="L291">            artefactParent.setGroupId(split[0]);</span>
+<span class="nc" id="L292">            artefactParent.setArtifactId(split[1]);</span>
+<span class="nc" id="L293">            artefactParent.setVersion(split[2]);</span>
+        }
+
+<span class="nc bnc" id="L296" title="All 2 branches missed.">        if (deployUrl != null) {</span>
+<span class="nc" id="L297">            deploymentRepository = repositorySystem.newDeploymentRepository(session.getRepositorySession(), new RemoteRepository.Builder(deployId, &quot;default&quot;, deployUrl).build());</span>
+<span class="nc bnc" id="L298" title="All 2 branches missed.">        } else if (skipLocalInstall) {</span>
+<span class="nc" id="L299">            throw new MojoExecutionException(</span>
+                    &quot;When skipping install to local repository, one shall define the deployUrl parameter&quot;);
+        }
+
+<span class="nc bnc" id="L303" title="All 2 branches missed.">        if (netbeansInstallDirectory == null) {</span>
+<span class="nc" id="L304">            Input input = (Input) antProject.createTask(&quot;input&quot;);</span>
+<span class="nc" id="L305">            input.setMessage(&quot;Please enter NetBeans installation directory:&quot;);</span>
+<span class="nc" id="L306">            input.setAddproperty(&quot;installDir&quot;);</span>
+            try {
+<span class="nc" id="L308">                input.execute();</span>
+<span class="nc" id="L309">            } catch (BuildException e) {</span>
+<span class="nc" id="L310">                getLog().error(&quot;Cannot run ant:input&quot;);</span>
+<span class="nc" id="L311">                throw new MojoExecutionException(e.getMessage(), e);</span>
+<span class="nc" id="L312">            }</span>
+<span class="nc" id="L313">            String prop = antProject.getProperty(&quot;installDir&quot;);</span>
+<span class="nc" id="L314">            netbeansInstallDirectory = new File(prop);</span>
+        }
+
+<span class="nc" id="L317">        File rootDir = netbeansInstallDirectory;</span>
+<span class="nc bnc" id="L318" title="All 2 branches missed.">        if (!rootDir.exists()) {</span>
+<span class="nc" id="L319">            getLog().error(&quot;NetBeans installation doesn't exist.&quot;);</span>
+<span class="nc" id="L320">            throw new MojoExecutionException(&quot;NetBeans installation doesn't exist.&quot;);</span>
+        }
+<span class="nc" id="L322">        getLog().info(&quot;Copying NetBeans artifacts from &quot; + netbeansInstallDirectory);</span>
+
+<span class="nc" id="L324">        PathConvert convert = (PathConvert) antProject.createTask(&quot;pathconvert&quot;);</span>
+<span class="nc" id="L325">        convert.setPathSep(&quot;,&quot;);</span>
+<span class="nc" id="L326">        convert.setProperty(&quot;netbeansincludes&quot;);</span>
+<span class="nc" id="L327">        FileSet set = new FileSet();</span>
+<span class="nc" id="L328">        set.setDir(rootDir);</span>
+<span class="nc" id="L329">        set.createInclude().setName(&quot;**/modules/*.jar&quot;);</span>
+<span class="nc" id="L330">        set.createInclude().setName(&quot;*/core/*.jar&quot;);</span>
+<span class="nc" id="L331">        set.createInclude().setName(&quot;platform*/lib/*.jar&quot;);</span>
+
+<span class="nc" id="L333">        convert.createPath().addFileset(set);</span>
+        try {
+<span class="nc" id="L335">            convert.execute();</span>
+<span class="nc" id="L336">        } catch (BuildException e) {</span>
+<span class="nc" id="L337">            getLog().error(&quot;Cannot run ant:pathconvert&quot;);</span>
+<span class="nc" id="L338">            throw new MojoExecutionException(e.getMessage(), e);</span>
+<span class="nc" id="L339">        }</span>
+
+<span class="nc" id="L341">        String prop = antProject.getProperty(&quot;netbeansincludes&quot;);</span>
+<span class="nc" id="L342">        StringTokenizer tok = new StringTokenizer(prop, &quot;,&quot;);</span>
+<span class="nc" id="L343">        Map&lt;ModuleWrapper, Artifact&gt; moduleDefinitions = new HashMap&lt;&gt;();</span>
+<span class="nc" id="L344">        Map&lt;String, Collection&lt;ModuleWrapper&gt;&gt; clusters = new HashMap&lt;&gt;();</span>
+<span class="nc bnc" id="L345" title="All 2 branches missed.">        while (tok.hasMoreTokens()) {</span>
+<span class="nc" id="L346">            String token = tok.nextToken();</span>
+<span class="nc" id="L347">            File module = new File(token);</span>
+<span class="nc" id="L348">            String clust = module.getAbsolutePath().substring(rootDir.getAbsolutePath().length() + 1);</span>
+<span class="nc" id="L349">            clust = clust.substring(0, clust.indexOf(File.separator));</span>
+<span class="nc" id="L350">            ExamineManifest examinator = new ExamineManifest(getLog());</span>
+<span class="nc" id="L351">            examinator.setPopulateDependencies(true);</span>
+<span class="nc" id="L352">            examinator.setJarFile(module);</span>
+<span class="nc" id="L353">            examinator.checkFile();</span>
+<span class="nc bnc" id="L354" title="All 4 branches missed.">            if (examinator.isNetBeansModule() || examinator.isOsgiBundle()) {</span>
+                //TODO get artifact id from the module's manifest?
+<span class="nc" id="L356">                String artifact = module.getName().substring(0, module.getName().indexOf(&quot;.jar&quot;));</span>
+<span class="nc bnc" id="L357" title="All 2 branches missed.">                if (&quot;boot&quot;.equals(artifact)) {</span>
+<span class="nc" id="L358">                    artifact = &quot;org-netbeans-bootstrap&quot;;</span>
+                }
+<span class="nc bnc" id="L360" title="All 2 branches missed.">                if (&quot;core&quot;.equals(artifact)) {</span>
+<span class="nc" id="L361">                    artifact = &quot;org-netbeans-core-startup&quot;;</span>
+                }
+<span class="nc bnc" id="L363" title="All 2 branches missed.">                if (&quot;core-base&quot;.equals(artifact)) {</span>
+<span class="nc" id="L364">                    artifact = &quot;org-netbeans-core-startup-base&quot;;</span>
+                }
+<span class="nc bnc" id="L366" title="All 2 branches missed.">                String version = forcedVersion == null ? examinator.getSpecVersion() : forcedVersion;</span>
+<span class="nc bnc" id="L367" title="All 4 branches missed.">                String group = groupIdPrefix + (examinator.isOsgiBundle() ? GROUP_EXTERNAL : examinator.hasPublicPackages() ? GROUP_API : GROUP_IMPL);</span>
+<span class="nc" id="L368">                Artifact art = createArtifact(artifact, version, group);</span>
+<span class="nc" id="L369">                ModuleWrapper wr = new ModuleWrapper(artifact, version, group, examinator, module);</span>
+<span class="nc bnc" id="L370" title="All 2 branches missed.">                if (examinator.isOsgiBundle()) {</span>
+<span class="nc" id="L371">                    Dependency dep = findExternal(module);</span>
+<span class="nc bnc" id="L372" title="All 2 branches missed.">                    if (dep != null) {</span>
+
+<span class="nc" id="L374">                        art = createArtifact(dep.getArtifactId(), dep.getVersion(), dep.getGroupId());</span>
+<span class="nc" id="L375">                        group = dep.getGroupId();</span>
+<span class="nc" id="L376">                        version = dep.getVersion();</span>
+<span class="nc" id="L377">                        wr = new ModuleWrapperMaven(artifact, version, group, examinator, module, dep);</span>
+                    }
+                }
+<span class="nc" id="L380">                wr.setCluster(clust);</span>
+<span class="nc" id="L381">                moduleDefinitions.put(wr, art);</span>
+<span class="nc" id="L382">                Collection&lt;ModuleWrapper&gt; col = clusters.get(clust);</span>
+<span class="nc bnc" id="L383" title="All 2 branches missed.">                if (col == null) {</span>
+<span class="nc" id="L384">                    col = new ArrayList&lt;&gt;();</span>
+<span class="nc" id="L385">                    clusters.put(clust, col);</span>
+                }
+<span class="nc" id="L387">                col.add(wr);</span>
+            }
+<span class="nc" id="L389">        }</span>
+
+<span class="nc" id="L391">        File javadocRoot = null;</span>
+<span class="nc bnc" id="L392" title="All 2 branches missed.">        if (netbeansJavadocDirectory != null) {</span>
+<span class="nc" id="L393">            javadocRoot = netbeansJavadocDirectory;</span>
+<span class="nc bnc" id="L394" title="All 2 branches missed.">            if (!javadocRoot.exists()) {</span>
+<span class="nc" id="L395">                javadocRoot = null;</span>
+<span class="nc" id="L396">                throw new MojoExecutionException(</span>
+                        &quot;The netbeansJavadocDirectory parameter doesn't point to an existing folder&quot;);
+            }
+        }
+<span class="nc" id="L400">        File sourceRoot = null;</span>
+<span class="nc bnc" id="L401" title="All 2 branches missed.">        if (netbeansSourcesDirectory != null) {</span>
+<span class="nc" id="L402">            sourceRoot = netbeansSourcesDirectory;</span>
+<span class="nc bnc" id="L403" title="All 2 branches missed.">            if (!sourceRoot.exists()) {</span>
+<span class="nc" id="L404">                sourceRoot = null;</span>
+<span class="nc" id="L405">                throw new MojoExecutionException(</span>
+                        &quot;The netbeansSourceDirectory parameter doesn't point to an existing folder&quot;);
+            }
+        }
+
+<span class="nc" id="L410">        File nbmRoot = null;</span>
+<span class="nc bnc" id="L411" title="All 2 branches missed.">        if (netbeansNbmDirectory != null) {</span>
+<span class="nc" id="L412">            nbmRoot = netbeansNbmDirectory;</span>
+<span class="nc bnc" id="L413" title="All 2 branches missed.">            if (!nbmRoot.exists()) {</span>
+<span class="nc" id="L414">                nbmRoot = null;</span>
+<span class="nc" id="L415">                throw new MojoExecutionException(</span>
+                        &quot;The nbmDirectory parameter doesn't point to an existing folder&quot;);
+            }
+        }
+<span class="nc" id="L419">        List&lt;ModuleWrapper&gt; wrapperList = new ArrayList&lt;&gt;(moduleDefinitions.keySet());</span>
+        // artifact that we need to populate
+<span class="nc" id="L421">        Map&lt;ModuleWrapper, Artifact&gt; tobePopulated = new HashMap&lt;&gt;();</span>
+        // external artefacts
+<span class="nc" id="L423">        Map&lt;ModuleWrapper, Artifact&gt; oncentralWrapper = new HashMap&lt;&gt;();</span>
+        // triage
+<span class="nc bnc" id="L425" title="All 2 branches missed.">        for (Map.Entry&lt;ModuleWrapper, Artifact&gt; entry : moduleDefinitions.entrySet()) {</span>
+<span class="nc bnc" id="L426" title="All 2 branches missed.">            if (entry.getKey() instanceof ModuleWrapperMaven) {</span>
+<span class="nc" id="L427">                oncentralWrapper.put(entry.getKey(), entry.getValue());</span>
+            } else {
+<span class="nc" id="L429">                tobePopulated.put(entry.getKey(), entry.getValue());</span>
+            }
+<span class="nc" id="L431">        }</span>
+<span class="nc" id="L432">        List&lt;ExternalsWrapper&gt; externals = new ArrayList&lt;&gt;();</span>
+<span class="nc" id="L433">        int count = tobePopulated.size() + 1;</span>
+<span class="nc" id="L434">        int index = 0;</span>
+
+        try {
+<span class="nc bnc" id="L437" title="All 2 branches missed.">            for (Map.Entry&lt;ModuleWrapper, Artifact&gt; elem : tobePopulated.entrySet()) {</span>
+<span class="nc" id="L438">                ModuleWrapper man = elem.getKey();</span>
+<span class="nc" id="L439">                Artifact art = elem.getValue();</span>
+<span class="nc" id="L440">                index = index + 1;</span>
+<span class="nc" id="L441">                getLog().info(&quot;Processing &quot; + index + &quot;/&quot; + count);</span>
+<span class="nc" id="L442">                File pom = createMavenProject(man, wrapperList, externals);</span>
+<span class="nc" id="L443">                Artifact pomArt = new SubArtifact(art, &quot;&quot;, &quot;pom&quot;, pom);</span>
+<span class="nc" id="L444">                File javadoc = null;</span>
+<span class="nc" id="L445">                Artifact javadocArt = null;</span>
+<span class="nc bnc" id="L446" title="All 2 branches missed.">                if (javadocRoot != null) {</span>
+<span class="nc" id="L447">                    File zip = new File(javadocRoot, art.getArtifactId() + &quot;.zip&quot;);</span>
+<span class="nc bnc" id="L448" title="All 2 branches missed.">                    if (zip.exists()) {</span>
+<span class="nc" id="L449">                        javadoc = zip;</span>
+<span class="nc" id="L450">                        javadocArt = createAttachedArtifact(art, javadoc, &quot;jar&quot;, &quot;javadoc&quot;);</span>
+                    }
+                }
+<span class="nc" id="L453">                File source = null;</span>
+<span class="nc" id="L454">                Artifact sourceArt = null;</span>
+<span class="nc bnc" id="L455" title="All 2 branches missed.">                if (sourceRoot != null) {</span>
+<span class="nc" id="L456">                    File zip = new File(sourceRoot, art.getArtifactId() + &quot;.zip&quot;);</span>
+<span class="nc bnc" id="L457" title="All 2 branches missed.">                    if (zip.exists()) {</span>
+<span class="nc" id="L458">                        source = zip;</span>
+<span class="nc" id="L459">                        sourceArt = createAttachedArtifact(art, source, &quot;jar&quot;, &quot;sources&quot;);</span>
+                    }
+                }
+<span class="nc" id="L462">                File nbm = null;</span>
+<span class="nc" id="L463">                Artifact nbmArt = null;</span>
+<span class="nc bnc" id="L464" title="All 2 branches missed.">                if (nbmRoot != null) {</span>
+<span class="nc" id="L465">                    File zip = new File(nbmRoot, art.getArtifactId() + &quot;.nbm&quot;);</span>
+
+<span class="nc bnc" id="L467" title="All 2 branches missed.">                    if (!zip.exists()) {</span>
+<span class="nc" id="L468">                        zip = new File(nbmRoot,</span>
+<span class="nc" id="L469">                                man.getCluster() + File.separator + art.getArtifactId() + &quot;.nbm&quot;);</span>
+                    }
+<span class="nc bnc" id="L471" title="All 2 branches missed.">                    if (zip.exists()) {</span>
+<span class="nc" id="L472">                        nbm = zip;</span>
+<span class="nc" id="L473">                        nbmArt = createAttachedArtifact(art, nbm, &quot;nbm-file&quot;, null);</span>
+<span class="nc bnc" id="L474" title="All 2 branches missed.">                        if (nbmArt.getExtension().equals(&quot;nbm-file&quot;)) {</span>
+                            // Maven 2.x compatibility.
+<span class="nc" id="L476">                            nbmArt = createAttachedArtifact(art, nbm, &quot;nbm&quot;, null);</span>
+                        }
+<span class="nc bnc" id="L478" title="All 2 branches missed.">                        assert nbmArt.getExtension().equals(&quot;nbm&quot;);</span>
+                    }
+                }
+<span class="nc" id="L481">                File moduleJar = man.getFile();</span>
+<span class="nc" id="L482">                File moduleJarMinusCP = null;</span>
+<span class="nc bnc" id="L483" title="All 2 branches missed.">                if (!man.getModuleManifest().getClasspath().isEmpty()) {</span>
+                    try {
+<span class="nc" id="L485">                        moduleJarMinusCP = Files.createTempFile(man.getArtifact(), &quot;.jar&quot;).toFile();</span>
+<span class="nc" id="L486">                        moduleJarMinusCP.deleteOnExit();</span>
+<span class="nc" id="L487">                        try (InputStream is = Files.newInputStream(moduleJar.toPath())) {</span>
+<span class="nc" id="L488">                            try (OutputStream os = Files.newOutputStream(moduleJarMinusCP.toPath())) {</span>
+<span class="nc" id="L489">                                JarInputStream jis = new JarInputStream(is);</span>
+<span class="nc" id="L490">                                Manifest mani = new Manifest(jis.getManifest());</span>
+<span class="nc" id="L491">                                mani.getMainAttributes().remove(Attributes.Name.CLASS_PATH);</span>
+<span class="nc bnc" id="L492" title="All 2 branches missed.">                                if (!man.deps.isEmpty()) { // MNBMODULE-132</span>
+<span class="nc" id="L493">                                    StringBuilder b = new StringBuilder();</span>
+<span class="nc bnc" id="L494" title="All 2 branches missed.">                                    for (Dependency dep : man.deps) {</span>
+<span class="nc bnc" id="L495" title="All 2 branches missed.">                                        if (b.length() &gt; 0) {</span>
+<span class="nc" id="L496">                                            b.append(' ');</span>
+                                        }
+<span class="nc" id="L498">                                        b.append(dep.getGroupId()).append(':').append(dep.getArtifactId())</span>
+<span class="nc" id="L499">                                                .append(':').append(dep.getVersion());</span>
+<span class="nc bnc" id="L500" title="All 2 branches missed.">                                        if (dep.getClassifier() != null) {</span>
+<span class="nc" id="L501">                                            b.append(&quot;:&quot;).append(dep.getClassifier());</span>
+                                        }
+<span class="nc" id="L503">                                    }</span>
+<span class="nc" id="L504">                                    mani.getMainAttributes().putValue(&quot;Maven-Class-Path&quot;, b.toString());</span>
+<span class="nc" id="L505">                                } else {</span>
+<span class="nc" id="L506">                                    getLog().warn(&quot;did not find any external artifacts for &quot; + man.getModule());</span>
+                                }
+<span class="nc" id="L508">                                JarOutputStream jos = new JarOutputStream(os, mani);</span>
+                                JarEntry entry;
+<span class="nc bnc" id="L510" title="All 2 branches missed.">                                while ((entry = jis.getNextJarEntry()) != null) {</span>
+<span class="nc bnc" id="L511" title="All 2 branches missed.">                                    if (entry.getName().matches(&quot;META-INF/.+[.]SF&quot;)) {</span>
+<span class="nc" id="L512">                                        throw new IOException(&quot;cannot handle signed JARs&quot;);</span>
+                                    }
+<span class="nc" id="L514">                                    jos.putNextEntry(entry);</span>
+<span class="nc" id="L515">                                    byte[] buf = new byte[(int) entry.getSize()];</span>
+<span class="nc" id="L516">                                    int read = jis.read(buf, 0, buf.length);</span>
+<span class="nc bnc" id="L517" title="All 2 branches missed.">                                    if (read != buf.length) {</span>
+<span class="nc" id="L518">                                        throw new IOException(&quot;read wrong amount&quot;);</span>
+                                    }
+<span class="nc" id="L520">                                    jos.write(buf);</span>
+<span class="nc" id="L521">                                }</span>
+<span class="nc" id="L522">                                jos.close();</span>
+                            }
+                        }
+<span class="nc" id="L525">                    } catch (IOException x) {</span>
+<span class="nc" id="L526">                        getLog().warn(&quot;Could not process &quot; + moduleJar + &quot;: &quot; + x, x);</span>
+<span class="nc" id="L527">                        moduleJarMinusCP.delete();</span>
+<span class="nc" id="L528">                        moduleJarMinusCP = null;</span>
+<span class="nc" id="L529">                    }</span>
+                }
+                try {
+<span class="nc bnc" id="L532" title="All 2 branches missed.">                    if (!skipLocalInstall) {</span>
+<span class="nc" id="L533">                        install(pomArt.setFile(pom));</span>
+<span class="nc bnc" id="L534" title="All 2 branches missed.">                        install(art.setFile(moduleJarMinusCP != null ? moduleJarMinusCP : moduleJar));</span>
+<span class="nc bnc" id="L535" title="All 2 branches missed.">                        if (javadoc != null) {</span>
+<span class="nc" id="L536">                            install(javadocArt.setFile(javadoc));</span>
+                        }
+<span class="nc bnc" id="L538" title="All 2 branches missed.">                        if (source != null) {</span>
+<span class="nc" id="L539">                            install(sourceArt.setFile(source));</span>
+                        }
+<span class="nc bnc" id="L541" title="All 2 branches missed.">                        if (nbm != null) {</span>
+<span class="nc" id="L542">                            install(nbmArt.setFile(nbm));</span>
+                        }
+                    }
+<span class="nc bnc" id="L545" title="All 2 branches missed.">                    if (deploymentRepository != null) {</span>
+<span class="nc" id="L546">                        DeployRequest deployRequest = newDeployRequest(deploymentRepository);</span>
+<span class="nc bnc" id="L547" title="All 2 branches missed.">                        deployRequest.addArtifact(art.setFile(moduleJarMinusCP != null ? moduleJarMinusCP : moduleJar));</span>
+<span class="nc bnc" id="L548" title="All 2 branches missed.">                        if (pom != null) {</span>
+<span class="nc" id="L549">                            deployRequest.addArtifact(pomArt.setFile(pom));</span>
+                        }
+<span class="nc bnc" id="L551" title="All 2 branches missed.">                        if (javadoc != null) {</span>
+<span class="nc" id="L552">                            deployRequest.addArtifact(javadocArt.setFile(javadoc));</span>
+                        }
+<span class="nc bnc" id="L554" title="All 2 branches missed.">                        if (source != null) {</span>
+<span class="nc" id="L555">                            deployRequest.addArtifact(sourceArt.setFile(source));</span>
+                        }
+<span class="nc bnc" id="L557" title="All 2 branches missed.">                        if (nbm != null) {</span>
+<span class="nc" id="L558">                            deployRequest.addArtifact(nbmArt.setFile(nbm));</span>
+                        }
+<span class="nc" id="L560">                        deploy(deployRequest);</span>
+                    }
+                } finally {
+<span class="nc bnc" id="L563" title="All 2 branches missed.">                    if (moduleJarMinusCP != null) {</span>
+<span class="nc" id="L564">                        moduleJarMinusCP.delete();</span>
+                    }
+                }
+<span class="nc" id="L567">            }</span>
+        } finally {
+            /*if ( searcher != null )
+            {
+                try
+                {
+                    searcher.close();
+                }
+                catch ( IOException ex )
+                {
+                    getLog().error( ex );
+                }
+            }*/
+        }
+
+        //process collected non-recognized external jars..
+<span class="nc bnc" id="L583" title="All 2 branches missed.">        if (!externals.isEmpty()) {</span>
+<span class="nc" id="L584">            index = 0;</span>
+<span class="nc" id="L585">            count = externals.size();</span>
+<span class="nc bnc" id="L586" title="All 2 branches missed.">            for (ExternalsWrapper ex : externals) {</span>
+<span class="nc" id="L587">                Artifact art = createArtifact(ex.getArtifact(), ex.getVersion(), ex.getGroupid());</span>
+<span class="nc" id="L588">                index = index + 1;</span>
+<span class="nc" id="L589">                getLog().info(&quot;Processing external &quot; + index + &quot;/&quot; + count);</span>
+<span class="nc" id="L590">                File pom = createExternalProject(ex);</span>
+<span class="nc" id="L591">                Artifact pomArt = new SubArtifact(art, &quot;&quot;, &quot;pom&quot;, pom);</span>
+<span class="nc bnc" id="L592" title="All 2 branches missed.">                if (!skipLocalInstall) {</span>
+<span class="nc" id="L593">                    install(pomArt.setFile(pom));</span>
+<span class="nc" id="L594">                    install(art.setFile(ex.getFile()));</span>
+                }
+<span class="nc bnc" id="L596" title="All 2 branches missed.">                if (deploymentRepository != null) {</span>
+<span class="nc" id="L597">                    DeployRequest deployRequest = newDeployRequest(deploymentRepository);</span>
+<span class="nc" id="L598">                    deployRequest.addArtifact(pomArt.setFile(pom));</span>
+<span class="nc" id="L599">                    deployRequest.addArtifact(art.setFile(ex.getFile()));</span>
+<span class="nc" id="L600">                    deploy(deployRequest);</span>
+                }
+<span class="nc" id="L602">            }</span>
+        }
+
+<span class="nc bnc" id="L605" title="All 2 branches missed.">        if (!defineCluster) {</span>
+<span class="nc" id="L606">            getLog().info(&quot;Not creating cluster POMs.&quot;);</span>
+<span class="nc bnc" id="L607" title="All 2 branches missed.">        } else if (forcedVersion == null) {</span>
+<span class="nc" id="L608">            getLog().warn(&quot;Version not specified, cannot create cluster POMs.&quot;);</span>
+        } else {
+<span class="nc bnc" id="L610" title="All 2 branches missed.">            for (Map.Entry&lt;String, Collection&lt;ModuleWrapper&gt;&gt; elem : clusters.entrySet()) {</span>
+<span class="nc" id="L611">                String cluster = stripClusterName(elem.getKey());</span>
+<span class="nc" id="L612">                Collection&lt;ModuleWrapper&gt; modules = elem.getValue();</span>
+<span class="nc" id="L613">                getLog().info(&quot;Processing cluster &quot; + cluster);</span>
+<span class="nc" id="L614">                Artifact art = createClusterArtifact(cluster, forcedVersion);</span>
+<span class="nc" id="L615">                File pom = createClusterProject(art, modules);</span>
+<span class="nc bnc" id="L616" title="All 2 branches missed.">                if (!skipLocalInstall) {</span>
+<span class="nc" id="L617">                    install(art.setFile(pom));</span>
+                }
+<span class="nc bnc" id="L619" title="All 2 branches missed.">                if (deploymentRepository != null) {</span>
+<span class="nc" id="L620">                    DeployRequest deployRequest = newDeployRequest(deploymentRepository);</span>
+<span class="nc" id="L621">                    deployRequest.addArtifact(art.setFile(pom));</span>
+<span class="nc" id="L622">                    deploy(deployRequest);</span>
+                }
+<span class="nc" id="L624">            }</span>
+
+        }
+<span class="nc" id="L627">    }</span>
+
+    void install(Artifact art)
+            throws MojoExecutionException {
+        try {
+<span class="fc" id="L632">            InstallRequest installRequest = new InstallRequest();</span>
+<span class="fc" id="L633">            installRequest.addArtifact(art);</span>
+<span class="fc" id="L634">            installRequest.setTrace(RequestTrace.newChild(null, &quot;nb-repository-plugin&quot;));</span>
+<span class="fc" id="L635">            repositorySystem.install(session.getRepositorySession(), installRequest);</span>
+<span class="nc" id="L636">        } catch (InstallationException e) {</span>
+            // TODO: install exception that does not give a trace
+<span class="nc" id="L638">            throw new MojoExecutionException(&quot;Error installing artifact&quot;, e);</span>
+<span class="fc" id="L639">        }</span>
+<span class="fc" id="L640">    }</span>
+
+    DeployRequest newDeployRequest(RemoteRepository deploymentRepository) {
+<span class="nc" id="L643">        DeployRequest deployRequest = new DeployRequest();</span>
+<span class="nc" id="L644">        deployRequest.setRepository(deploymentRepository);</span>
+<span class="nc" id="L645">        deployRequest.setTrace(RequestTrace.newChild(null, &quot;nb-repository-plugin&quot;));</span>
+<span class="nc" id="L646">        return deployRequest;</span>
+    }
+
+    void deploy(DeployRequest deployRequest)
+            throws MojoExecutionException {
+<span class="fc" id="L651">        int attempts = Math.max(0, retryFailedDeploymentCount) + 1;</span>
+<span class="fc" id="L652">        DeploymentException lastException = null;</span>
+<span class="fc bfc" id="L653" title="All 2 branches covered.">        for (int attempt = 1; attempt &lt;= attempts; attempt++) {</span>
+            try {
+<span class="fc" id="L655">                repositorySystem.deploy(session.getRepositorySession(), deployRequest);</span>
+<span class="fc" id="L656">                return;</span>
+<span class="fc" id="L657">            } catch (DeploymentException ex) {</span>
+<span class="fc" id="L658">                lastException = ex;</span>
+<span class="fc bfc" id="L659" title="All 2 branches covered.">                if (attempt &lt; attempts) {</span>
+<span class="fc" id="L660">                    getLog().warn(&quot;Deployment attempt &quot; + attempt + &quot;/&quot; + attempts + &quot; failed, retrying. &quot;</span>
+<span class="fc" id="L661">                            + ex.getMessage());</span>
+                }
+            }
+        }
+<span class="fc" id="L665">        throw new MojoExecutionException(&quot;Error deploying artifact&quot;, lastException);</span>
+    }
+
+    //performs the same tasks as the MavenProjectHelper
+    Artifact createAttachedArtifact(Artifact primary, File file, String type, String classifier) {
+<span class="nc bnc" id="L670" title="All 2 branches missed.">        assert type != null;</span>
+
+        ArtifactHandler handler;
+
+<span class="nc" id="L674">        handler = artifactHandlerManager.getArtifactHandler(type);</span>
+
+<span class="nc bnc" id="L676" title="All 2 branches missed.">        if (handler == null) {</span>
+<span class="nc" id="L677">            getLog().warn(&quot;No artifact handler for &quot; + type);</span>
+<span class="nc" id="L678">            handler = artifactHandlerManager.getArtifactHandler(&quot;jar&quot;);</span>
+        }
+
+<span class="nc" id="L681">        return new SubArtifact(primary, classifier, handler.getExtension(), null, file);</span>
+    }
+
+    private File createMavenProject(ModuleWrapper wrapper, List&lt;ModuleWrapper&gt; wrapperList,
+            List&lt;ExternalsWrapper&gt; externalsList)
+            throws MojoExecutionException {
+<span class="nc" id="L687">        Model mavenModel = new Model();</span>
+
+<span class="nc" id="L689">        mavenModel.setGroupId(wrapper.getGroup());</span>
+<span class="nc" id="L690">        mavenModel.setArtifactId(wrapper.getArtifact());</span>
+<span class="nc" id="L691">        mavenModel.setVersion(wrapper.getVersion());</span>
+<span class="nc" id="L692">        mavenModel.setPackaging(&quot;jar&quot;);</span>
+<span class="nc" id="L693">        mavenModel.setModelVersion(&quot;4.0.0&quot;);</span>
+<span class="nc bnc" id="L694" title="All 2 branches missed.">        if (artefactParent != null) {</span>
+<span class="nc" id="L695">            mavenModel.setParent(artefactParent);</span>
+        }
+<span class="nc" id="L697">        ExamineManifest man = wrapper.getModuleManifest();</span>
+<span class="nc" id="L698">        List&lt;Dependency&gt; deps = new ArrayList&lt;&gt;();</span>
+<span class="nc bnc" id="L699" title="All 2 branches missed.">        if (!man.getDependencyTokens().isEmpty()) {</span>
+<span class="nc bnc" id="L700" title="All 2 branches missed.">            for (String elem : man.getDependencyTokens()) {</span>
+                // create pseudo wrapper
+<span class="nc" id="L702">                ModuleWrapper wr = new ModuleWrapper(elem);</span>
+<span class="nc" id="L703">                int index = wrapperList.indexOf(wr);</span>
+<span class="nc bnc" id="L704" title="All 2 branches missed.">                if (index &gt; -1) {</span>
+<span class="nc" id="L705">                    wr = wrapperList.get(index);</span>
+                    Dependency dep;
+<span class="nc bnc" id="L707" title="All 2 branches missed.">                    if (wr instanceof ModuleWrapperMaven) {</span>
+<span class="nc" id="L708">                        dep = ((ModuleWrapperMaven) wr).getDep();</span>
+                    } else {
+<span class="nc" id="L710">                        dep = new Dependency();</span>
+<span class="nc" id="L711">                        dep.setArtifactId(wr.getArtifact());</span>
+<span class="nc" id="L712">                        dep.setGroupId(wr.getGroup());</span>
+<span class="nc" id="L713">                        dep.setVersion(wr.getVersion());</span>
+                    }
+<span class="nc" id="L715">                    dep.setType(&quot;jar&quot;);</span>
+                    //we don't want the API modules to depend on non-api ones..
+                    // otherwise the transitive dependency mechanism pollutes your classpath..
+<span class="nc bnc" id="L718" title="All 2 branches missed.">                    if (wrapper.getModuleManifest().hasPublicPackages()</span>
+<span class="nc bnc" id="L719" title="All 2 branches missed.">                            &amp;&amp; !wr.getModuleManifest().hasPublicPackages()) {</span>
+<span class="nc" id="L720">                        dep.setScope(&quot;runtime&quot;);</span>
+                    }
+<span class="nc" id="L722">                    deps.add(dep);</span>
+<span class="nc bnc" id="L723" title="All 2 branches missed.">                } else if (dependencyRepositoryUrl != null) {</span>
+<span class="nc" id="L724">                    Dependency dep = new Dependency();</span>
+<span class="nc" id="L725">                    dep.setType(&quot;jar&quot;);</span>
+<span class="nc" id="L726">                    String artifactId = elem.replace('.', '-');</span>
+<span class="nc" id="L727">                    dep.setArtifactId(artifactId);</span>
+<span class="nc bnc" id="L728" title="All 2 branches missed.">                    if (forcedVersion == null) {</span>
+<span class="nc" id="L729">                        throw new MojoExecutionException(&quot;Cannot use dependencyRepositoryUrl without forcedVersion&quot;);</span>
+                    }
+<span class="nc" id="L731">                    dep.setVersion(forcedVersion);</span>
+<span class="nc" id="L732">                    List&lt;RemoteRepository&gt; repos = repositorySystem.newResolutionRepositories(session.getRepositorySession(), Collections.singletonList(new RemoteRepository.Builder(dependencyRepositoryId, &quot;default&quot;, dependencyRepositoryUrl).build()));</span>
+<span class="nc" id="L733">                    ArtifactRequest artifactRequest = new ArtifactRequest();</span>
+<span class="nc" id="L734">                    artifactRequest.setRequestContext(&quot;nb-repository-plugin&quot;);</span>
+<span class="nc" id="L735">                    artifactRequest.setRepositories(repos);</span>
+<span class="nc" id="L736">                    artifactRequest.setTrace(RequestTrace.newChild(null, &quot;nb-repository-plugin&quot;));</span>
+                    ArtifactResult artifactResult;
+                    try {
+<span class="nc" id="L739">                        artifactRequest.setArtifact(new DefaultArtifact(groupIdPrefix + GROUP_API, artifactId, &quot;&quot;, &quot;pom&quot;, forcedVersion));</span>
+<span class="nc" id="L740">                        artifactResult = repositorySystem.resolveArtifact(session.getRepositorySession(), artifactRequest);</span>
+<span class="nc" id="L741">                        dep.setGroupId(groupIdPrefix + GROUP_API);</span>
+<span class="nc" id="L742">                    } catch (ArtifactResolutionException x) {</span>
+                        try {
+<span class="nc" id="L744">                            artifactRequest.setArtifact(new DefaultArtifact(groupIdPrefix + GROUP_IMPL, artifactId, &quot;&quot;, &quot;pom&quot;, forcedVersion));</span>
+<span class="nc" id="L745">                            artifactResult = repositorySystem.resolveArtifact(session.getRepositorySession(), artifactRequest);</span>
+<span class="nc" id="L746">                            dep.setGroupId(groupIdPrefix + GROUP_IMPL);</span>
+<span class="nc bnc" id="L747" title="All 2 branches missed.">                            if (wrapper.getModuleManifest().hasPublicPackages()) {</span>
+<span class="nc" id="L748">                                dep.setScope(&quot;runtime&quot;);</span>
+                            }
+<span class="nc" id="L750">                        } catch (ArtifactResolutionException x2) {</span>
+                            try {
+<span class="nc" id="L752">                                artifactRequest.setArtifact(new DefaultArtifact(groupIdPrefix + GROUP_EXTERNAL, artifactId, &quot;&quot;, &quot;pom&quot;, forcedVersion));</span>
+<span class="nc" id="L753">                                artifactResult = repositorySystem.resolveArtifact(session.getRepositorySession(), artifactRequest);</span>
+<span class="nc" id="L754">                                dep.setGroupId(groupIdPrefix + GROUP_EXTERNAL);</span>
+<span class="nc bnc" id="L755" title="All 2 branches missed.">                                if (wrapper.getModuleManifest().hasPublicPackages()) {</span>
+<span class="nc" id="L756">                                    dep.setScope(&quot;runtime&quot;);</span>
+                                }
+<span class="nc" id="L758">                            } catch (ArtifactResolutionException x3) {</span>
+<span class="nc" id="L759">                                getLog().warn(x3);</span>
+<span class="nc" id="L760">                                throw new MojoExecutionException(&quot;No module found for dependency '&quot; + elem + &quot;'&quot;, x);</span>
+<span class="nc" id="L761">                            }</span>
+
+<span class="nc" id="L763">                        }</span>
+
+<span class="nc" id="L765">                    }</span>
+<span class="nc" id="L766">                    deps.add(dep);</span>
+<span class="nc" id="L767">                } else {</span>
+<span class="nc" id="L768">                    getLog().warn(&quot;No module found for dependency '&quot; + elem + &quot;'&quot;);</span>
+                }
+<span class="nc" id="L770">            }</span>
+        }
+        //need some generic way to handle Classpath: items.
+        //how to figure the right version?
+<span class="nc" id="L774">        String cp = wrapper.getModuleManifest().getClasspath();</span>
+<span class="nc bnc" id="L775" title="All 2 branches missed.">        if (!cp.isEmpty()) {</span>
+<span class="nc" id="L776">            StringTokenizer tok = new StringTokenizer(cp);</span>
+<span class="nc bnc" id="L777" title="All 2 branches missed.">            while (tok.hasMoreTokens()) {</span>
+<span class="nc" id="L778">                String path = tok.nextToken();</span>
+<span class="nc" id="L779">                File f = new File(wrapper.getFile().getParentFile(), path);</span>
+<span class="nc bnc" id="L780" title="All 2 branches missed.">                if (f.exists()) {</span>
+<span class="nc" id="L781">                    Dependency dep = findExternal(f);</span>
+<span class="nc bnc" id="L782" title="All 2 branches missed.">                    if (dep != null) {</span>
+<span class="nc" id="L783">                        deps.add(dep);</span>
+                        // XXX MNBMODULE-170: repack NBM with *.external
+                    } else {
+<span class="nc" id="L786">                        ExternalsWrapper ex = new ExternalsWrapper();</span>
+<span class="nc" id="L787">                        ex.setFile(f);</span>
+<span class="nc" id="L788">                        String artId = f.getName();</span>
+<span class="nc bnc" id="L789" title="All 2 branches missed.">                        if (artId.endsWith(&quot;.jar&quot;)) {</span>
+<span class="nc" id="L790">                            artId = artId.substring(0, artId.length() - &quot;.jar&quot;.length());</span>
+                        }
+<span class="nc" id="L792">                        ex.setVersion(wrapper.getVersion());</span>
+<span class="nc" id="L793">                        ex.setArtifact(artId);</span>
+<span class="nc" id="L794">                        ex.setGroupid(groupIdPrefix + GROUP_EXTERNAL);</span>
+<span class="nc" id="L795">                        externalsList.add(ex);</span>
+<span class="nc" id="L796">                        dep = new Dependency();</span>
+<span class="nc" id="L797">                        dep.setArtifactId(artId);</span>
+<span class="nc" id="L798">                        dep.setGroupId(groupIdPrefix + GROUP_EXTERNAL);</span>
+<span class="nc" id="L799">                        dep.setVersion(wrapper.getVersion());</span>
+<span class="nc" id="L800">                        dep.setType(&quot;jar&quot;);</span>
+<span class="nc" id="L801">                        deps.add(dep);</span>
+                    }
+                }
+<span class="nc" id="L804">            }</span>
+        }
+
+<span class="nc" id="L807">        wrapper.deps = deps;</span>
+<span class="nc" id="L808">        mavenModel.setDependencies(deps);</span>
+<span class="nc" id="L809">        FileWriter writer = null;</span>
+<span class="nc" id="L810">        File fil = null;</span>
+        try {
+<span class="nc" id="L812">            MavenXpp3Writer xpp = new MavenXpp3Writer();</span>
+<span class="nc" id="L813">            fil = Files.createTempFile(&quot;maven&quot;, &quot;.pom&quot;).toFile();</span>
+<span class="nc" id="L814">            fil.deleteOnExit();</span>
+<span class="nc" id="L815">            writer = new FileWriter(fil);</span>
+<span class="nc" id="L816">            xpp.write(writer, mavenModel);</span>
+<span class="nc" id="L817">        } catch (IOException ex) {</span>
+<span class="nc" id="L818">            throw new UncheckedIOException(ex);</span>
+        } finally {
+<span class="nc bnc" id="L820" title="All 2 branches missed.">            if (writer != null) {</span>
+                try {
+<span class="nc" id="L822">                    writer.close();</span>
+<span class="nc" id="L823">                } catch (IOException io) {</span>
+<span class="nc" id="L824">                    throw new UncheckedIOException(io);</span>
+<span class="nc" id="L825">                }</span>
+            }
+        }
+<span class="nc" id="L828">        return fil;</span>
+    }
+
+    private Dependency findExternal(File f) {
+<span class="nc bnc" id="L832" title="All 2 branches missed.">        if (externallist == null) {</span>
+<span class="nc" id="L833">            return null;</span>
+        }
+        try {
+<span class="nc" id="L836">            List&lt;String&gt; content512 = Files.readAllLines(externallist.toPath());</span>
+<span class="nc" id="L837">            MessageDigest shaDig = MessageDigest.getInstance(&quot;SHA1&quot;);</span>
+
+<span class="nc" id="L839">            try (InputStream is = new FileInputStream(f); OutputStream os = new DigestOutputStream(new NullOutputStream(), shaDig);) {</span>
+<span class="nc" id="L840">                IOUtil.copy(is, os);</span>
+            }
+<span class="nc" id="L842">            String sha1 = encode(shaDig.digest()).toUpperCase();</span>
+<span class="nc bnc" id="L843" title="All 2 branches missed.">            for (String string : content512) {</span>
+<span class="nc bnc" id="L844" title="All 2 branches missed.">                if (string.startsWith(&quot;#&quot;)) {</span>
+<span class="nc" id="L845">                    continue;</span>
+                }
+<span class="nc" id="L847">                String[] split = string.split(&quot;;&quot;);</span>
+<span class="nc bnc" id="L848" title="All 4 branches missed.">                if (split[0].equals(sha1) &amp;&amp; split[1].contains(&quot;:&quot;)) {</span>
+<span class="nc" id="L849">                    Dependency dep = splitDependencyString(split[1]);</span>
+<span class="nc" id="L850">                    getLog().info(&quot;found match &quot; + dep.getGroupId() + &quot;:&quot; + dep.getArtifactId() + &quot;:&quot; + dep.getVersion() + &quot; for &quot; + f.getName());</span>
+<span class="nc" id="L851">                    return dep;</span>
+                }
+<span class="nc" id="L853">            }</span>
+<span class="nc" id="L854">            getLog().info(&quot;no repository match for &quot; + f.getName() + f.getAbsolutePath() + &quot; with sha &quot; + sha1);</span>
+<span class="nc" id="L855">        } catch (Exception x) {</span>
+<span class="nc" id="L856">            getLog().error(x);</span>
+<span class="nc" id="L857">        }</span>
+<span class="nc" id="L858">        return null;</span>
+    }
+
+    static Dependency splitDependencyString(String split) {
+<span class="fc" id="L862">        String[] splits = split.split(&quot;:&quot;);</span>
+<span class="fc" id="L863">        Dependency dep = new Dependency();</span>
+<span class="fc" id="L864">        dep.setArtifactId(splits[1]);</span>
+<span class="fc" id="L865">        dep.setGroupId(splits[0]);</span>
+<span class="fc" id="L866">        dep.setVersion(splits[2]);</span>
+<span class="fc" id="L867">        dep.setType(&quot;jar&quot;);</span>
+<span class="fc" id="L868">        dep.setClassifier(&quot;&quot;);</span>
+<span class="fc bfc" id="L869" title="All 2 branches covered.">        if (splits.length &gt; 3) {</span>
+<span class="fc" id="L870">            String[] split2 = splits[3].split(&quot;@&quot;);</span>
+<span class="fc bfc" id="L871" title="All 2 branches covered.">            if (split2.length &gt; 1) {</span>
+<span class="fc" id="L872">                dep.setClassifier(split2[0]);</span>
+<span class="fc" id="L873">                dep.setType(split2[1]);</span>
+            } else {
+<span class="fc" id="L875">                dep.setClassifier(splits[3]);</span>
+            }
+        }
+<span class="fc" id="L878">        return dep;</span>
+    }
+
+    File createExternalProject(ExternalsWrapper wrapper) {
+<span class="nc" id="L882">        Model mavenModel = new Model();</span>
+
+<span class="nc" id="L884">        mavenModel.setGroupId(wrapper.getGroupid());</span>
+<span class="nc" id="L885">        mavenModel.setArtifactId(wrapper.getArtifact());</span>
+<span class="nc" id="L886">        mavenModel.setVersion(wrapper.getVersion());</span>
+<span class="nc" id="L887">        mavenModel.setPackaging(&quot;jar&quot;);</span>
+<span class="nc" id="L888">        mavenModel.setModelVersion(&quot;4.0.0&quot;);</span>
+<span class="nc bnc" id="L889" title="All 2 branches missed.">        if (artefactParent != null) {</span>
+<span class="nc" id="L890">            mavenModel.setParent(artefactParent);</span>
+        }
+<span class="nc" id="L892">        mavenModel.setName(</span>
+<span class="nc" id="L893">                &quot;Maven definition for &quot; + wrapper.getFile().getName() + &quot; - external part of NetBeans module.&quot;);</span>
+<span class="nc" id="L894">        mavenModel.setDescription(</span>
+                &quot;POM and identification for artifact that was not possible to uniquely identify as a maven dependency.&quot;);
+<span class="nc" id="L896">        FileWriter writer = null;</span>
+<span class="nc" id="L897">        File fil = null;</span>
+        try {
+<span class="nc" id="L899">            MavenXpp3Writer xpp = new MavenXpp3Writer();</span>
+<span class="nc" id="L900">            fil = Files.createTempFile(&quot;maven&quot;, &quot;.pom&quot;).toFile();</span>
+<span class="nc" id="L901">            fil.deleteOnExit();</span>
+<span class="nc" id="L902">            writer = new FileWriter(fil);</span>
+<span class="nc" id="L903">            xpp.write(writer, mavenModel);</span>
+<span class="nc" id="L904">        } catch (IOException ex) {</span>
+<span class="nc" id="L905">            ex.printStackTrace();</span>
+        } finally {
+<span class="nc bnc" id="L907" title="All 2 branches missed.">            if (writer != null) {</span>
+                try {
+<span class="nc" id="L909">                    writer.close();</span>
+<span class="nc" id="L910">                } catch (IOException io) {</span>
+<span class="nc" id="L911">                    io.printStackTrace();</span>
+<span class="nc" id="L912">                }</span>
+            }
+        }
+<span class="nc" id="L915">        return fil;</span>
+
+    }
+
+    private File createClusterProject(Artifact cluster, Collection&lt;ModuleWrapper&gt; mods) {
+<span class="nc" id="L920">        Model mavenModel = new Model();</span>
+
+<span class="nc" id="L922">        mavenModel.setGroupId(cluster.getGroupId());</span>
+<span class="nc" id="L923">        mavenModel.setArtifactId(cluster.getArtifactId());</span>
+<span class="nc" id="L924">        mavenModel.setVersion(cluster.getVersion());</span>
+//        mavenModel.setPackaging(&quot;nbm-application&quot;);
+<span class="nc" id="L926">        mavenModel.setPackaging(&quot;pom&quot;);</span>
+<span class="nc" id="L927">        mavenModel.setModelVersion(&quot;4.0.0&quot;);</span>
+<span class="nc bnc" id="L928" title="All 2 branches missed.">        if (artefactParent != null) {</span>
+<span class="nc" id="L929">            mavenModel.setParent(artefactParent);</span>
+        }
+<span class="nc" id="L931">        List&lt;Dependency&gt; deps = new ArrayList&lt;&gt;();</span>
+<span class="nc bnc" id="L932" title="All 2 branches missed.">        for (ModuleWrapper wr : mods) {</span>
+<span class="nc" id="L933">            Dependency dep = new Dependency();</span>
+<span class="nc bnc" id="L934" title="All 2 branches missed.">            if (wr.getModuleManifest().isNetBeansModule()) {</span>
+<span class="nc" id="L935">                dep.setArtifactId(wr.getArtifact());</span>
+<span class="nc" id="L936">                dep.setGroupId(wr.getGroup());</span>
+<span class="nc" id="L937">                dep.setVersion(wr.getVersion());</span>
+<span class="nc" id="L938">                dep.setType(&quot;nbm-file&quot;);</span>
+<span class="nc bnc" id="L939" title="All 2 branches missed.">            } else if (wr instanceof ModuleWrapperMaven) {</span>
+<span class="nc" id="L940">                ModuleWrapperMaven mwr = (ModuleWrapperMaven) wr;</span>
+<span class="nc" id="L941">                dep.setArtifactId(mwr.getDep().getArtifactId());</span>
+<span class="nc" id="L942">                dep.setGroupId(mwr.getDep().getGroupId());</span>
+<span class="nc" id="L943">                dep.setVersion(mwr.getDep().getVersion());</span>
+<span class="nc" id="L944">                dep.setClassifier(mwr.getDep().getClassifier());</span>
+<span class="nc" id="L945">                dep.setScope(mwr.getDep().getScope());</span>
+<span class="nc" id="L946">            } else {</span>
+<span class="nc" id="L947">                dep.setArtifactId(wr.getArtifact());</span>
+<span class="nc" id="L948">                dep.setGroupId(wr.getGroup());</span>
+<span class="nc" id="L949">                dep.setVersion(wr.getVersion());</span>
+            }
+<span class="nc" id="L951">            deps.add(dep);</span>
+<span class="nc" id="L952">        }</span>
+<span class="nc" id="L953">        mavenModel.setDependencies(deps);</span>
+//
+//
+//        Build build = new Build();
+//        Plugin plg = new Plugin();
+//        plg.setGroupId(&quot;org.codehaus.mojo&quot;);
+//        plg.setArtifactId(&quot;nbm-maven-plugin&quot;);
+//        plg.setVersion(&quot;2.7-SNAPSHOT&quot;);
+//        plg.setExtensions(true);
+//        build.addPlugin(plg);
+//        mavenModel.setBuild(build);
+
+        try {
+<span class="nc" id="L966">            File fil = Files.createTempFile(&quot;maven&quot;, &quot;.pom&quot;).toFile();</span>
+<span class="nc" id="L967">            fil.deleteOnExit();</span>
+
+<span class="nc" id="L969">            try (FileWriter writer = new FileWriter(fil)) {</span>
+<span class="nc" id="L970">                MavenXpp3Writer xpp = new MavenXpp3Writer();</span>
+<span class="nc" id="L971">                xpp.write(writer, mavenModel);</span>
+            }
+<span class="nc" id="L973">            return fil;</span>
+<span class="nc" id="L974">        } catch (IOException ex) {</span>
+<span class="nc" id="L975">            ex.printStackTrace();</span>
+        }
+<span class="nc" id="L977">        return null;</span>
+    }
+
+    Artifact createArtifact(String artifact, String version, String group) {
+<span class="fc" id="L981">        return new DefaultArtifact(group, artifact, &quot;jar&quot;, version);</span>
+    }
+
+    private Artifact createClusterArtifact(String artifact, String version) {
+<span class="nc" id="L985">        return new DefaultArtifact(groupIdPrefix + GROUP_CLUSTER, artifact, &quot;pom&quot;, version);</span>
+    }
+
+<span class="fc" id="L988">    private static final Pattern PATTERN_CLUSTER = Pattern.compile(&quot;([a-zA-Z]+)[0-9\\.]*&quot;);</span>
+
+    static String stripClusterName(String key) {
+<span class="fc" id="L991">        Matcher m = PATTERN_CLUSTER.matcher(key);</span>
+<span class="pc bpc" id="L992" title="1 of 2 branches missed.">        if (m.matches()) {</span>
+<span class="fc" id="L993">            return m.group(1);</span>
+        }
+<span class="nc" id="L995">        return key;</span>
+    }
+
+    private static class ExternalsWrapper {
+
+        private File file;
+
+        private String artifact;
+
+        private String groupid;
+
+        public String getArtifact() {
+<span class="nc" id="L1007">            return artifact;</span>
+        }
+
+        public void setArtifact(String artifact) {
+<span class="nc" id="L1011">            this.artifact = artifact;</span>
+<span class="nc" id="L1012">        }</span>
+
+        public File getFile() {
+<span class="nc" id="L1015">            return file;</span>
+        }
+
+        public void setFile(File file) {
+<span class="nc" id="L1019">            this.file = file;</span>
+<span class="nc" id="L1020">        }</span>
+
+        public String getGroupid() {
+<span class="nc" id="L1023">            return groupid;</span>
+        }
+
+        public void setGroupid(String groupid) {
+<span class="nc" id="L1027">            this.groupid = groupid;</span>
+<span class="nc" id="L1028">        }</span>
+
+        public String getVersion() {
+<span class="nc" id="L1031">            return version;</span>
+        }
+
+        public void setVersion(String version) {
+<span class="nc" id="L1035">            this.version = version;</span>
+<span class="nc" id="L1036">        }</span>
+        private String version;
+
+    }
+
+    private static class ModuleWrapperMaven extends ModuleWrapper {
+
+        private final Dependency dep;
+
+        ModuleWrapperMaven(String art, String ver, String grp, ExamineManifest manifest, File fil, Dependency de) {
+<span class="nc" id="L1046">            super(art, ver, grp, manifest, fil);</span>
+<span class="nc" id="L1047">            this.dep = de;</span>
+<span class="nc" id="L1048">        }</span>
+
+        public Dependency getDep() {
+<span class="nc" id="L1051">            return dep;</span>
+        }
+    }
+
+    private static class ModuleWrapper {
+
+        ExamineManifest man;
+
+        private String artifact;
+
+        private String version;
+
+        private String group;
+
+        private File file;
+
+        private String cluster;
+
+        String module;
+
+        List&lt;Dependency&gt; deps;
+
+<span class="nc" id="L1073">        ModuleWrapper(String module) {</span>
+<span class="nc" id="L1074">            this.module = module;</span>
+<span class="nc" id="L1075">        }</span>
+
+<span class="nc" id="L1077">        ModuleWrapper(String art, String ver, String grp, ExamineManifest manifest, File fil) {</span>
+<span class="nc" id="L1078">            man = manifest;</span>
+<span class="nc" id="L1079">            artifact = art;</span>
+<span class="nc" id="L1080">            version = ver;</span>
+<span class="nc" id="L1081">            group = grp;</span>
+<span class="nc" id="L1082">            file = fil;</span>
+<span class="nc" id="L1083">        }</span>
+
+        @Override
+        public int hashCode() {
+<span class="nc" id="L1087">            return getModule().hashCode();</span>
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+<span class="nc bnc" id="L1092" title="All 4 branches missed.">            return obj instanceof ModuleWrapper &amp;&amp; getModule().equals(((ModuleWrapper) obj).getModule());</span>
+        }
+
+        public String getModule() {
+<span class="nc bnc" id="L1096" title="All 2 branches missed.">            return module != null ? module : getModuleManifest().getModule();</span>
+        }
+
+        public ExamineManifest getModuleManifest() {
+<span class="nc" id="L1100">            return man;</span>
+        }
+
+        private String getArtifact() {
+<span class="nc" id="L1104">            return artifact;</span>
+        }
+
+        private String getVersion() {
+<span class="nc" id="L1108">            return version;</span>
+        }
+
+        private String getGroup() {
+<span class="nc" id="L1112">            return group;</span>
+        }
+
+        private File getFile() {
+<span class="nc" id="L1116">            return file;</span>
+        }
+
+        void setCluster(String clust) {
+<span class="nc" id="L1120">            cluster = clust;</span>
+<span class="nc" id="L1121">        }</span>
+
+        String getCluster() {
+<span class="nc" id="L1124">            return cluster;</span>
+        }
+    }
+
+    private static class NullOutputStream
+            extends OutputStream {
+
+        @Override
+        public void write(int b)
+                throws IOException {
+<span class="nc" id="L1134">        }</span>
+    }
+
+    /**
+     * Encodes a 128 bit or 160-bit byte array into a String.
+     *
+     * @param binaryData Array containing the digest
+     * @return Encoded hex string, or null if encoding failed
+     */
+    static String encode(byte[] binaryData) {
+<span class="fc" id="L1144">        int bitLength = binaryData.length * 8;</span>
+<span class="pc bpc" id="L1145" title="2 of 4 branches missed.">        if (bitLength != 128 &amp;&amp; bitLength != 160) {</span>
+<span class="nc" id="L1146">            throw new IllegalArgumentException(</span>
+                    &quot;Unrecognised length for binary data: &quot; + bitLength + &quot; bits&quot;);
+        }
+<span class="fc" id="L1149">        return String.format(&quot;%0&quot; + bitLength / 4 + &quot;x&quot;, new BigInteger(1, binaryData));</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

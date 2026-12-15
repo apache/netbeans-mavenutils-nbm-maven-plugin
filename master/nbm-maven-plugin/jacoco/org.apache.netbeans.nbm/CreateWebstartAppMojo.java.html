@@ -1,0 +1,634 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CreateWebstartAppMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">CreateWebstartAppMojo.java</span></div><h1>CreateWebstartAppMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.Reader;
+import java.io.Writer;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Properties;
+import java.util.StringTokenizer;
+import java.util.jar.Attributes;
+import java.util.jar.JarFile;
+
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.LifecyclePhase;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.project.MavenProjectHelper;
+import org.apache.maven.project.ProjectDependenciesResolver;
+import org.apache.tools.ant.Project;
+import org.apache.tools.ant.taskdefs.GenerateKey;
+import org.apache.tools.ant.taskdefs.SignJar;
+import org.apache.tools.ant.taskdefs.Taskdef;
+import org.apache.tools.ant.types.FileSet;
+import org.apache.tools.ant.types.Parameter;
+import org.apache.tools.ant.types.selectors.AndSelector;
+import org.apache.tools.ant.types.selectors.FilenameSelector;
+import org.apache.tools.ant.types.selectors.OrSelector;
+import org.codehaus.plexus.archiver.zip.ZipArchiver;
+import org.codehaus.plexus.components.io.resources.PlexusIoResource;
+import org.codehaus.plexus.util.DirectoryScanner;
+import org.codehaus.plexus.util.FileUtils;
+import org.codehaus.plexus.util.IOUtil;
+import org.codehaus.plexus.util.InterpolationFilterReader;
+import org.eclipse.aether.RepositorySystem;
+import org.netbeans.nbbuild.MakeJNLP;
+import org.netbeans.nbbuild.ModuleSelector;
+import org.netbeans.nbbuild.VerifyJNLP;
+
+import javax.inject.Inject;
+
+/**
+ * Create webstartable binaries for a 'nbm-application'.
+ *
+ * @author Johan Andrén
+ * @author Milos Kleint
+ * @since 3.0
+ */
+@Mojo(name = &quot;webstart-app&quot;, defaultPhase = LifecyclePhase.PACKAGE)
+public final class CreateWebstartAppMojo extends AbstractNbmMojo {
+
+    /**
+     * The branding token for the application based on NetBeans platform.
+     */
+    @org.apache.maven.plugins.annotations.Parameter(required = true, property = &quot;netbeans.branding.token&quot;)
+    private String brandingToken;
+
+    /**
+     * output directory where the the NetBeans application will be created.
+     */
+    @org.apache.maven.plugins.annotations.Parameter(required = true, defaultValue = &quot;${project.build.directory}&quot;)
+    private File outputDirectory;
+
+    /**
+     * Ready-to-deploy WAR containing application in JNLP packaging.
+     *
+     */
+    @org.apache.maven.plugins.annotations.Parameter(required = true, defaultValue
+            = &quot;${project.build.directory}/${project.artifactId}-${project.version}-jnlp.war&quot;)
+    private File destinationFile;
+
+    /**
+     * Artifact Classifier to use for the webstart distributable zip file.
+     *
+     * @since 3.1
+     */
+    @org.apache.maven.plugins.annotations.Parameter(defaultValue = &quot;webstart&quot;, property = &quot;nbm.webstart.classifier&quot;)
+    private String webstartClassifier;
+
+    /**
+     * Codebase value within *.jnlp files.
+     * &lt;strong&gt;Defining this parameter is generally a bad idea.&lt;/strong&gt;
+     */
+    @org.apache.maven.plugins.annotations.Parameter(property = &quot;nbm.webstart.codebase&quot;)
+    private String codebase;
+
+    /**
+     * A custom master JNLP file. If not defined, the
+     * &lt;a href=&quot;http://mojo.codehaus.org/nbm-maven-plugin/masterjnlp.txt&quot;&gt;default
+     * one&lt;/a&gt; is used. The following expressions can be used within the file
+     * and will be replaced when generating content.
+     * &lt;ul&gt;
+     * &lt;li&gt;${jnlp.resources}&lt;/li&gt;
+     * &lt;li&gt;${jnlp.codebase} - the 'codebase' parameter value is passed in.&lt;/li&gt;
+     * &lt;li&gt;${app.name}&lt;/li&gt;
+     * &lt;li&gt;${app.title}&lt;/li&gt;
+     * &lt;li&gt;${app.vendor}&lt;/li&gt;
+     * &lt;li&gt;${app.description}&lt;/li&gt;
+     * &lt;li&gt;${branding.token} - the 'brandingToken' parameter value is passed
+     * in.&lt;/li&gt;
+     * &lt;li&gt;${netbeans.jnlp.fixPolicy}&lt;/li&gt;
+     * &lt;/ul&gt;
+     */
+    @org.apache.maven.plugins.annotations.Parameter
+    private File masterJnlpFile;
+
+    /**
+     * The basename (minus .jnlp extension) of the master JNLP file in the
+     * output. This file will be the entry point for javaws. Defaults to the
+     * branding token.
+     *
+     * @since 3.5
+     */
+    @org.apache.maven.plugins.annotations.Parameter(property = &quot;master.jnlp.file.name&quot;)
+    private String masterJnlpFileName;
+
+    /**
+     * keystore location for signing the nbm file
+     */
+    @org.apache.maven.plugins.annotations.Parameter(property = &quot;keystore&quot;)
+    private String keystore;
+
+    /**
+     * keystore password
+     */
+    @org.apache.maven.plugins.annotations.Parameter(property = &quot;keystorepass&quot;)
+    private String keystorepassword;
+
+    /**
+     * keystore alias
+     */
+    @org.apache.maven.plugins.annotations.Parameter(property = &quot;keystorealias&quot;)
+    private String keystorealias;
+
+    /**
+     * keystore type
+     *
+     * @since 3.5
+     */
+    @org.apache.maven.plugins.annotations.Parameter(property = &quot;keystoretype&quot;)
+    private String keystoretype;
+
+    /**
+     * If set true, build-jnlp target creates versioning info in jnlp
+     * descriptors and version.xml files. This allows for incremental updates of
+     * Webstart applications, but requires download via JnlpDownloadServlet
+     * Defaults to false, which means versioning info is not generated (see
+     * http://java.sun.com/j2se/1.5.0/docs/guide/javaws/developersguide/downloadservletguide.html#resources).
+     *
+     */
+    @org.apache.maven.plugins.annotations.Parameter(defaultValue = &quot;false&quot;, property = &quot;nbm.webstart.versions&quot;)
+    private boolean processJarVersions;
+    /**
+     * additional command line arguments. Eg. -J-Xdebug -J-Xnoagent
+     * -J-Xrunjdwp:transport=dt_socket,suspend=n,server=n,address=8888 can be
+     * used to debug the IDE.
+     */
+    @org.apache.maven.plugins.annotations.Parameter(property = &quot;netbeans.run.params&quot;)
+    private String additionalArguments;
+
+    @Inject
+    public CreateWebstartAppMojo(RepositorySystem repositorySystem, MavenProjectHelper mavenProjectHelper, ProjectDependenciesResolver projectDependenciesResolver, Artifacts artifacts) {
+<span class="fc" id="L188">        super(repositorySystem, mavenProjectHelper, projectDependenciesResolver, artifacts);</span>
+<span class="fc" id="L189">    }</span>
+
+    /**
+     *
+     * @throws MojoExecutionException if an unexpected problem occurs
+     * @throws MojoFailureException if an expected problem occurs
+     */
+    @Override
+    public void execute()
+            throws MojoExecutionException, MojoFailureException {
+<span class="pc bpc" id="L199" title="1 of 2 branches missed.">        if (!&quot;nbm-application&quot;.equals(project.getPackaging())) {</span>
+<span class="fc" id="L200">            throw new MojoExecutionException(</span>
+                    &quot;This goal only makes sense on project with nbm-application packaging.&quot;);
+        }
+<span class="nc" id="L203">        Project antProject = antProject();</span>
+
+<span class="nc" id="L205">        getLog().warn(</span>
+                &quot;WARNING: Unsigned and self-signed WebStart applications are deprecated from JDK7u21 onwards. &quot;
+                + &quot;To ensure future correct functionality please use trusted certificate.&quot;);
+
+<span class="nc bnc" id="L209" title="All 6 branches missed.">        if (keystore != null &amp;&amp; keystorealias != null &amp;&amp; keystorepassword != null) {</span>
+<span class="nc" id="L210">            File ks = new File(keystore);</span>
+<span class="nc bnc" id="L211" title="All 2 branches missed.">            if (!ks.exists()) {</span>
+<span class="nc" id="L212">                throw new MojoFailureException(&quot;Cannot find keystore file at &quot; + ks.getAbsolutePath());</span>
+            } else {
+                //proceed..
+            }
+<span class="nc bnc" id="L216" title="All 6 branches missed.">        } else if (keystore != null || keystorepassword != null || keystorealias != null) {</span>
+<span class="nc" id="L217">            throw new MojoFailureException(&quot;If you want to sign the jnlp application, &quot;</span>
+                    + &quot;you need to define all three keystore related parameters.&quot;);
+        } else {
+<span class="nc" id="L220">            File generatedKeystore = new File(outputDirectory, &quot;generated.keystore&quot;);</span>
+<span class="nc bnc" id="L221" title="All 2 branches missed.">            if (!generatedKeystore.exists()) {</span>
+<span class="nc" id="L222">                getLog().warn(&quot;Keystore related parameters not set, generating a default keystore.&quot;);</span>
+<span class="nc" id="L223">                GenerateKey genTask = (GenerateKey) antProject.createTask(&quot;genkey&quot;);</span>
+<span class="nc" id="L224">                genTask.setAlias(&quot;jnlp&quot;);</span>
+<span class="nc" id="L225">                genTask.setStorepass(&quot;netbeans&quot;);</span>
+<span class="nc" id="L226">                genTask.setDname(&quot;CN=&quot; + System.getProperty(&quot;user.name&quot;));</span>
+<span class="nc" id="L227">                genTask.setKeystore(generatedKeystore.getAbsolutePath());</span>
+<span class="nc" id="L228">                genTask.execute();</span>
+            }
+<span class="nc" id="L230">            keystore = generatedKeystore.getAbsolutePath();</span>
+<span class="nc" id="L231">            keystorepassword = &quot;netbeans&quot;;</span>
+<span class="nc" id="L232">            keystorealias = &quot;jnlp&quot;;</span>
+        }
+
+<span class="nc" id="L235">        Taskdef taskdef = (Taskdef) antProject.createTask(&quot;taskdef&quot;);</span>
+<span class="nc" id="L236">        taskdef.setClassname(&quot;org.netbeans.nbbuild.MakeJNLP&quot;);</span>
+<span class="nc" id="L237">        taskdef.setName(&quot;makejnlp&quot;);</span>
+<span class="nc" id="L238">        taskdef.execute();</span>
+
+<span class="nc" id="L240">        taskdef = (Taskdef) antProject.createTask(&quot;taskdef&quot;);</span>
+<span class="nc" id="L241">        taskdef.setClassname(&quot;org.netbeans.nbbuild.VerifyJNLP&quot;);</span>
+<span class="nc" id="L242">        taskdef.setName(&quot;verifyjnlp&quot;);</span>
+<span class="nc" id="L243">        taskdef.execute();</span>
+
+        try {
+<span class="nc" id="L246">            File webstartBuildDir = new File(</span>
+                    outputDirectory + File.separator + &quot;webstart&quot; + File.separator + brandingToken);
+<span class="nc bnc" id="L248" title="All 2 branches missed.">            if (webstartBuildDir.exists()) {</span>
+<span class="nc" id="L249">                FileUtils.deleteDirectory(webstartBuildDir);</span>
+            }
+<span class="nc" id="L251">            webstartBuildDir.mkdirs();</span>
+<span class="nc bnc" id="L252" title="All 2 branches missed.">            final String localCodebase = codebase != null ? codebase : webstartBuildDir.toURI().toString();</span>
+<span class="nc" id="L253">            getLog().info(&quot;Generating webstartable binaries at &quot; + webstartBuildDir.getAbsolutePath());</span>
+
+<span class="nc" id="L255">            File nbmBuildDirFile = new File(outputDirectory, brandingToken);</span>
+
+//            FileUtils.copyDirectoryStructureIfModified( nbmBuildDirFile, webstartBuildDir );
+<span class="nc" id="L258">            MakeJNLP jnlpTask = (MakeJNLP) antProject.createTask(&quot;makejnlp&quot;);</span>
+<span class="nc" id="L259">            jnlpTask.setDir(webstartBuildDir);</span>
+<span class="nc" id="L260">            jnlpTask.setCodebase(localCodebase);</span>
+            //TODO, how to figure verify excludes..
+<span class="nc" id="L262">            jnlpTask.setVerify(false);</span>
+<span class="nc" id="L263">            jnlpTask.setPermissions(&quot;&lt;security&gt;&lt;all-permissions/&gt;&lt;/security&gt;&quot;);</span>
+<span class="nc" id="L264">            jnlpTask.setSignJars(true);</span>
+
+<span class="nc" id="L266">            jnlpTask.setAlias(keystorealias);</span>
+<span class="nc" id="L267">            jnlpTask.setKeystore(keystore);</span>
+<span class="nc" id="L268">            jnlpTask.setStorePass(keystorepassword);</span>
+<span class="nc bnc" id="L269" title="All 2 branches missed.">            if (keystoretype != null) {</span>
+<span class="nc" id="L270">                jnlpTask.setStoreType(keystoretype);</span>
+            }
+<span class="nc" id="L272">            jnlpTask.setProcessJarVersions(processJarVersions);</span>
+
+<span class="nc" id="L274">            FileSet fs = jnlpTask.createModules();</span>
+<span class="nc" id="L275">            fs.setDir(nbmBuildDirFile);</span>
+<span class="nc" id="L276">            OrSelector or = new OrSelector();</span>
+<span class="nc" id="L277">            AndSelector and = new AndSelector();</span>
+<span class="nc" id="L278">            FilenameSelector inc = new FilenameSelector();</span>
+<span class="nc" id="L279">            inc.setName(&quot;*/modules/**/*.jar&quot;);</span>
+<span class="nc" id="L280">            or.addFilename(inc);</span>
+<span class="nc" id="L281">            inc = new FilenameSelector();</span>
+<span class="nc" id="L282">            inc.setName(&quot;*/lib/**/*.jar&quot;);</span>
+<span class="nc" id="L283">            or.addFilename(inc);</span>
+<span class="nc" id="L284">            inc = new FilenameSelector();</span>
+<span class="nc" id="L285">            inc.setName(&quot;*/core/**/*.jar&quot;);</span>
+<span class="nc" id="L286">            or.addFilename(inc);</span>
+
+<span class="nc" id="L288">            ModuleSelector ms = new ModuleSelector();</span>
+<span class="nc" id="L289">            Parameter included = new Parameter();</span>
+<span class="nc" id="L290">            included.setName(&quot;includeClusters&quot;);</span>
+<span class="nc" id="L291">            included.setValue(&quot;&quot;);</span>
+<span class="nc" id="L292">            Parameter excluded = new Parameter();</span>
+<span class="nc" id="L293">            excluded.setName(&quot;excludeClusters&quot;);</span>
+<span class="nc" id="L294">            excluded.setValue(&quot;&quot;);</span>
+<span class="nc" id="L295">            Parameter exModules = new Parameter();</span>
+<span class="nc" id="L296">            exModules.setName(&quot;excludeModules&quot;);</span>
+<span class="nc" id="L297">            exModules.setValue(&quot;&quot;);</span>
+<span class="nc" id="L298">            ms.setParameters(new Parameter[]{</span>
+                included,
+                excluded,
+                exModules
+            });
+<span class="nc" id="L303">            and.add(or);</span>
+<span class="nc" id="L304">            and.add(ms);</span>
+<span class="nc" id="L305">            fs.addAnd(and);</span>
+<span class="nc" id="L306">            jnlpTask.execute();</span>
+
+            //TODO is it really netbeans/
+<span class="nc" id="L309">            String extSnippet = generateExtensions(fs, antProject, &quot;&quot;); // &quot;netbeans/&quot;</span>
+
+<span class="nc bnc" id="L311" title="All 2 branches missed.">            if (masterJnlpFileName == null) {</span>
+<span class="nc" id="L312">                masterJnlpFileName = brandingToken;</span>
+            }
+
+<span class="nc" id="L315">            Properties props = new Properties();</span>
+<span class="nc" id="L316">            props.setProperty(&quot;jnlp.codebase&quot;, localCodebase);</span>
+<span class="nc" id="L317">            props.setProperty(&quot;app.name&quot;, brandingToken);</span>
+<span class="nc" id="L318">            props.setProperty(&quot;app.title&quot;, project.getName());</span>
+<span class="nc bnc" id="L319" title="All 2 branches missed.">            if (project.getOrganization() != null) {</span>
+<span class="nc" id="L320">                props.setProperty(&quot;app.vendor&quot;, project.getOrganization().getName());</span>
+            } else {
+<span class="nc" id="L322">                props.setProperty(&quot;app.vendor&quot;, &quot;Nobody&quot;);</span>
+            }
+<span class="nc bnc" id="L324" title="All 2 branches missed.">            String description = project.getDescription() != null ? session.getCurrentProject().getDescription() : &quot;No Project Description&quot;;</span>
+<span class="nc" id="L325">            props.setProperty(&quot;app.description&quot;, description);</span>
+<span class="nc" id="L326">            props.setProperty(&quot;branding.token&quot;, brandingToken);</span>
+<span class="nc" id="L327">            props.setProperty(&quot;master.jnlp.file.name&quot;, masterJnlpFileName);</span>
+<span class="nc" id="L328">            props.setProperty(&quot;netbeans.jnlp.fixPolicy&quot;, &quot;false&quot;);</span>
+
+<span class="nc" id="L330">            StringBuilder stBuilder = new StringBuilder();</span>
+<span class="nc bnc" id="L331" title="All 2 branches missed.">            if (additionalArguments != null) {</span>
+<span class="nc" id="L332">                StringTokenizer st = new StringTokenizer(additionalArguments);</span>
+<span class="nc bnc" id="L333" title="All 2 branches missed.">                while (st.hasMoreTokens()) {</span>
+<span class="nc" id="L334">                    String arg = st.nextToken();</span>
+<span class="nc bnc" id="L335" title="All 2 branches missed.">                    if (arg.startsWith(&quot;-J&quot;)) {</span>
+<span class="nc bnc" id="L336" title="All 2 branches missed.">                        if (stBuilder.length() &gt; 0) {</span>
+<span class="nc" id="L337">                            stBuilder.append(' ');</span>
+                        }
+<span class="nc" id="L339">                        stBuilder.append(arg.substring(2));</span>
+                    }
+<span class="nc" id="L341">                }</span>
+            }
+<span class="nc" id="L343">            props.setProperty(&quot;netbeans.run.params&quot;, stBuilder.toString());</span>
+
+<span class="nc" id="L345">            File masterJnlp = new File(</span>
+<span class="nc" id="L346">                    webstartBuildDir.getAbsolutePath() + File.separator + masterJnlpFileName + &quot;.jnlp&quot;);</span>
+<span class="nc" id="L347">            filterCopy(masterJnlpFile, &quot;master.jnlp&quot;, masterJnlp, props);</span>
+
+<span class="nc" id="L349">            File startup = copyLauncher(outputDirectory, nbmBuildDirFile);</span>
+<span class="nc" id="L350">            File jnlpDestination = new File(</span>
+<span class="nc" id="L351">                    webstartBuildDir.getAbsolutePath() + File.separator + &quot;startup.jar&quot;);</span>
+
+<span class="nc" id="L353">            SignJar signTask = (SignJar) antProject.createTask(&quot;signjar&quot;);</span>
+<span class="nc" id="L354">            signTask.setKeystore(keystore);</span>
+<span class="nc" id="L355">            signTask.setStorepass(keystorepassword);</span>
+<span class="nc" id="L356">            signTask.setAlias(keystorealias);</span>
+<span class="nc bnc" id="L357" title="All 2 branches missed.">            if (keystoretype != null) {</span>
+<span class="nc" id="L358">                signTask.setStoretype(keystoretype);</span>
+            }
+<span class="nc" id="L360">            signTask.setSignedjar(jnlpDestination);</span>
+<span class="nc" id="L361">            signTask.setJar(startup);</span>
+<span class="nc" id="L362">            signTask.execute();</span>
+
+            //branding
+<span class="nc" id="L365">            DirectoryScanner ds = new DirectoryScanner();</span>
+<span class="nc" id="L366">            ds.setBasedir(nbmBuildDirFile);</span>
+<span class="nc" id="L367">            ds.setIncludes(new String[]{</span>
+                &quot;**/locale/*.jar&quot;
+            });
+<span class="nc" id="L370">            ds.scan();</span>
+<span class="nc" id="L371">            String[] includes = ds.getIncludedFiles();</span>
+<span class="nc" id="L372">            StringBuilder brandRefs = new StringBuilder();</span>
+<span class="nc bnc" id="L373" title="All 4 branches missed.">            if (includes != null &amp;&amp; includes.length &gt; 0) {</span>
+<span class="nc" id="L374">                File brandingDir = new File(webstartBuildDir, &quot;branding&quot;);</span>
+<span class="nc" id="L375">                brandingDir.mkdirs();</span>
+<span class="nc bnc" id="L376" title="All 2 branches missed.">                for (String incBran : includes) {</span>
+<span class="nc" id="L377">                    File source = new File(nbmBuildDirFile, incBran);</span>
+<span class="nc" id="L378">                    File dest = new File(brandingDir, source.getName());</span>
+<span class="nc" id="L379">                    FileUtils.copyFile(source, dest);</span>
+<span class="nc" id="L380">                    brandRefs.append(&quot;    &lt;jar href=\'branding/&quot;).append(dest.getName()).append(&quot;\'/&gt;\n&quot;);</span>
+                }
+
+<span class="nc" id="L383">                signTask = (SignJar) antProject.createTask(&quot;signjar&quot;);</span>
+<span class="nc" id="L384">                signTask.setKeystore(keystore);</span>
+<span class="nc" id="L385">                signTask.setStorepass(keystorepassword);</span>
+<span class="nc" id="L386">                signTask.setAlias(keystorealias);</span>
+<span class="nc bnc" id="L387" title="All 2 branches missed.">                if (keystoretype != null) {</span>
+<span class="nc" id="L388">                    signTask.setStoretype(keystoretype);</span>
+                }
+
+<span class="nc" id="L391">                FileSet set = new FileSet();</span>
+<span class="nc" id="L392">                set.setDir(brandingDir);</span>
+<span class="nc" id="L393">                set.setIncludes(&quot;*.jar&quot;);</span>
+<span class="nc" id="L394">                signTask.addFileset(set);</span>
+<span class="nc" id="L395">                signTask.execute();</span>
+            }
+
+<span class="nc" id="L398">            File modulesJnlp = new File(</span>
+<span class="nc" id="L399">                    webstartBuildDir.getAbsolutePath() + File.separator + &quot;modules.jnlp&quot;);</span>
+<span class="nc" id="L400">            props.setProperty(&quot;jnlp.branding.jars&quot;, brandRefs.toString());</span>
+<span class="nc" id="L401">            props.setProperty(&quot;jnlp.resources&quot;, extSnippet);</span>
+<span class="nc" id="L402">            filterCopy(null, /* filename is historical */ &quot;branding.jnlp&quot;, modulesJnlp, props);</span>
+
+<span class="nc" id="L404">            getLog().info(&quot;Verifying generated webstartable content.&quot;);</span>
+<span class="nc" id="L405">            VerifyJNLP verifyTask = (VerifyJNLP) antProject.createTask(&quot;verifyjnlp&quot;);</span>
+<span class="nc" id="L406">            FileSet verify = new FileSet();</span>
+<span class="nc" id="L407">            verify.setFile(masterJnlp);</span>
+<span class="nc" id="L408">            verifyTask.addConfiguredFileset(verify);</span>
+<span class="nc" id="L409">            verifyTask.execute();</span>
+
+            // create zip archive
+<span class="nc bnc" id="L412" title="All 2 branches missed.">            if (destinationFile.exists()) {</span>
+<span class="nc" id="L413">                destinationFile.delete();</span>
+            }
+<span class="nc" id="L415">            ZipArchiver archiver = new ZipArchiver();</span>
+<span class="nc bnc" id="L416" title="All 2 branches missed.">            if (codebase != null) {</span>
+<span class="nc" id="L417">                getLog().warn(&quot;Defining &lt;codebase&gt;/${nbm.webstart.codebase} is generally unnecessary&quot;);</span>
+<span class="nc" id="L418">                archiver.addFileSet(MavenInfraUtils.getFileSet(webstartBuildDir, archiver, null, null));</span>
+            } else {
+<span class="nc" id="L420">                archiver.addFileSet(MavenInfraUtils.getFileSet(webstartBuildDir, archiver, null, new String[]{&quot;**/*.jnlp&quot;}));</span>
+<span class="nc bnc" id="L421" title="All 2 branches missed.">                for (final File jnlp : webstartBuildDir.listFiles()) {</span>
+<span class="nc bnc" id="L422" title="All 2 branches missed.">                    if (!jnlp.getName().endsWith(&quot;.jnlp&quot;)) {</span>
+<span class="nc" id="L423">                        continue;</span>
+                    }
+<span class="nc" id="L425">                    archiver.addResource(new PlexusIoResource() {</span>
+                        public @Override
+                        InputStream getContents() throws IOException {
+<span class="nc" id="L428">                            return new ByteArrayInputStream(FileUtils.fileRead(jnlp, &quot;UTF-8&quot;).replace(localCodebase,</span>
+<span class="nc" id="L429">                                    &quot;$$codebase&quot;).getBytes(&quot;UTF-8&quot;));</span>
+                        }
+
+                        public @Override
+                        long getLastModified() {
+<span class="nc" id="L434">                            return jnlp.lastModified();</span>
+                        }
+
+                        public @Override
+                        boolean isExisting() {
+<span class="nc" id="L439">                            return true;</span>
+                        }
+
+                        public @Override
+                        long getSize() {
+<span class="nc" id="L444">                            return UNKNOWN_RESOURCE_SIZE;</span>
+                        }
+
+                        public @Override
+                        URL getURL() throws IOException {
+<span class="nc" id="L449">                            return null;</span>
+                        }
+
+                        public @Override
+                        String getName() {
+<span class="nc" id="L454">                            return jnlp.getAbsolutePath();</span>
+                        }
+
+                        public @Override
+                        boolean isFile() {
+<span class="nc" id="L459">                            return true;</span>
+                        }
+
+                        public @Override
+                        boolean isDirectory() {
+<span class="nc" id="L464">                            return false;</span>
+                        }
+
+                        @Override
+                        public boolean isSymbolicLink() {
+<span class="nc" id="L469">                            return false;</span>
+                        }
+<span class="nc" id="L471">                    }, jnlp.getName(), archiver.getDefaultFileMode());</span>
+                }
+            }
+<span class="nc" id="L474">            File jdkhome = new File(System.getProperty(&quot;java.home&quot;));</span>
+<span class="nc" id="L475">            File servlet = new File(jdkhome, &quot;sample/jnlp/servlet/jnlp-servlet.jar&quot;);</span>
+<span class="nc bnc" id="L476" title="All 2 branches missed.">            if (!servlet.isFile()) {</span>
+<span class="nc" id="L477">                servlet = new File(jdkhome.getParentFile(), &quot;sample/jnlp/servlet/jnlp-servlet.jar&quot;);</span>
+            }
+<span class="nc bnc" id="L479" title="All 2 branches missed.">            if (servlet.isFile()) {</span>
+<span class="nc" id="L480">                archiver.addFile(servlet, &quot;WEB-INF/lib/jnlp-servlet.jar&quot;);</span>
+<span class="nc" id="L481">                archiver.addResource(new PlexusIoResource() {</span>
+                    public @Override
+                    InputStream getContents() throws IOException {
+<span class="nc" id="L484">                        return new ByteArrayInputStream((&quot;&quot;&quot;</span>
+                                                         &lt;web-app&gt;
+                                                             &lt;servlet&gt;
+                                                                 &lt;servlet-name&gt;JnlpDownloadServlet&lt;/servlet-name&gt;
+                                                                 &lt;servlet-class&gt;jnlp.sample.servlet.JnlpDownloadServlet&lt;/servlet-class&gt;
+                                                             &lt;/servlet&gt;
+                                                             &lt;servlet-mapping&gt;
+                                                                 &lt;servlet-name&gt;JnlpDownloadServlet&lt;/servlet-name&gt;
+                                                                 &lt;url-pattern&gt;*.jnlp&lt;/url-pattern&gt;
+                                                             &lt;/servlet-mapping&gt;
+                                                         &lt;/web-app&gt;
+<span class="nc" id="L495">                                                         &quot;&quot;&quot;).getBytes(StandardCharsets.UTF_8));</span>
+                    }
+
+                    public @Override
+                    long getLastModified() {
+<span class="nc" id="L500">                        return UNKNOWN_MODIFICATION_DATE;</span>
+                    }
+
+                    public @Override
+                    boolean isExisting() {
+<span class="nc" id="L505">                        return true;</span>
+                    }
+
+                    public @Override
+                    long getSize() {
+<span class="nc" id="L510">                        return UNKNOWN_RESOURCE_SIZE;</span>
+                    }
+
+                    public @Override
+                    URL getURL() throws IOException {
+<span class="nc" id="L515">                        return null;</span>
+                    }
+
+                    public @Override
+                    String getName() {
+<span class="nc" id="L520">                        return &quot;web.xml&quot;;</span>
+                    }
+
+                    public @Override
+                    boolean isFile() {
+<span class="nc" id="L525">                        return true;</span>
+                    }
+
+                    public @Override
+                    boolean isDirectory() {
+<span class="nc" id="L530">                        return false;</span>
+                    }
+
+                    @Override
+                    public boolean isSymbolicLink() {
+<span class="nc" id="L535">                        return false;</span>
+                    }
+<span class="nc" id="L537">                }, &quot;WEB-INF/web.xml&quot;, archiver.getDefaultFileMode());</span>
+            }
+<span class="nc" id="L539">            archiver.setDestFile(destinationFile);</span>
+<span class="nc" id="L540">            archiver.createArchive();</span>
+
+            // attach standalone so that it gets installed/deployed
+<span class="nc" id="L543">            mavenProjectHelper.attachArtifact(project, &quot;war&quot;, webstartClassifier, destinationFile);</span>
+
+<span class="nc" id="L545">        } catch (Exception ex) {</span>
+<span class="nc" id="L546">            throw new MojoExecutionException(&quot;Error creating webstartable binary.&quot;, ex);</span>
+<span class="nc" id="L547">        }</span>
+<span class="nc" id="L548">    }</span>
+
+    /**
+     * @param standaloneBuildDir
+     * @return The name of the jnlp-launcher jarfile in the build directory
+     */
+    private File copyLauncher(File standaloneBuildDir, File builtInstallation)
+            throws IOException {
+<span class="nc" id="L556">        File jnlpStarter</span>
+<span class="nc" id="L557">                = new File(builtInstallation.getAbsolutePath() + File.separator + &quot;harness&quot; + File.separator + &quot;jnlp&quot;</span>
+                        + File.separator + &quot;jnlp-launcher.jar&quot;);
+        // buffer so it isn't reading a byte at a time!
+<span class="nc" id="L560">        File jnlpDestination = new File(</span>
+<span class="nc" id="L561">                standaloneBuildDir.getAbsolutePath() + File.separator + &quot;jnlp-launcher.jar&quot;);</span>
+<span class="nc bnc" id="L562" title="All 2 branches missed.">        try (InputStream source = (!jnlpStarter.exists()</span>
+<span class="nc" id="L563">                ? getClass().getClassLoader().getResourceAsStream(&quot;harness/jnlp/jnlp-launcher.jar&quot;)</span>
+<span class="nc" id="L564">                : new FileInputStream(jnlpStarter)); FileOutputStream outstream = new FileOutputStream(jnlpDestination);) {</span>
+<span class="nc" id="L565">            IOUtil.copy(source, outstream);</span>
+<span class="nc" id="L566">            return jnlpDestination;</span>
+        }
+    }
+
+    private void filterCopy(File sourceFile, String resourcePath, File destinationFile, Properties filterProperties) throws IOException {
+        // buffer so it isn't reading a byte at a time!
+<span class="nc bnc" id="L572" title="All 2 branches missed.">        try (InputStream instream = sourceFile != null ? new FileInputStream(sourceFile) : getClass().getClassLoader().getResourceAsStream(resourcePath); FileOutputStream outstream = new FileOutputStream(destinationFile); Reader source = new BufferedReader(new InputStreamReader(instream, StandardCharsets.UTF_8)); Writer destination = new OutputStreamWriter(outstream, StandardCharsets.UTF_8);) {</span>
+            // support ${token}
+<span class="nc" id="L574">            Reader reader = new InterpolationFilterReader(source, filterProperties, &quot;${&quot;, &quot;}&quot;);</span>
+
+<span class="nc" id="L576">            IOUtil.copy(reader, destination);</span>
+        }
+
+<span class="nc" id="L579">    }</span>
+
+    /**
+     * copied from MakeMasterJNLP ant task.
+     *
+     * @param files
+     * @param antProject
+     * @param masterPrefix
+     * @return
+     * @throws java.io.IOException
+     */
+    private String generateExtensions(FileSet files, Project antProject, String masterPrefix) throws IOException {
+<span class="nc" id="L591">        StringBuilder buff = new StringBuilder();</span>
+<span class="nc bnc" id="L592" title="All 2 branches missed.">        for (String nm : files.getDirectoryScanner(antProject).getIncludedFiles()) {</span>
+<span class="nc" id="L593">            File jar = new File(files.getDir(antProject), nm);</span>
+
+<span class="nc bnc" id="L595" title="All 2 branches missed.">            if (!jar.canRead()) {</span>
+<span class="nc" id="L596">                throw new IOException(&quot;Cannot read file: &quot; + jar);</span>
+            }
+
+<span class="nc" id="L599">            try (JarFile theJar = new JarFile(jar)) {</span>
+<span class="nc" id="L600">                Attributes attr = theJar.getManifest().getMainAttributes();</span>
+<span class="nc" id="L601">                String codenamebase = attr.getValue(&quot;OpenIDE-Module&quot;);</span>
+<span class="nc bnc" id="L602" title="All 2 branches missed.">                if (codenamebase == null) {</span>
+<span class="nc" id="L603">                    codenamebase = attr.getValue(&quot;Bundle-SymbolicName&quot;);</span>
+                }
+<span class="nc bnc" id="L605" title="All 2 branches missed.">                if (codenamebase == null) {</span>
+<span class="nc" id="L606">                    throw new IOException(&quot;Not a NetBeans Module: &quot; + jar);</span>
+                }
+
+                // see http://hg.netbeans.org/main-silver/rev/87823abb86d9
+<span class="nc bnc" id="L610" title="All 2 branches missed.">                if (codenamebase.equals(&quot;org.objectweb.asm.all&quot;)</span>
+<span class="nc bnc" id="L611" title="All 2 branches missed.">                        &amp;&amp; jar.getParentFile().getName().equals(&quot;core&quot;)</span>
+<span class="nc bnc" id="L612" title="All 2 branches missed.">                        &amp;&amp; jar.getParentFile().getParentFile().getName().startsWith(&quot;platform&quot;)) {</span>
+<span class="nc" id="L613">                    continue;</span>
+                }
+
+<span class="nc" id="L616">                int slash = codenamebase.indexOf('/');</span>
+<span class="nc bnc" id="L617" title="All 2 branches missed.">                if (slash &gt;= 0) {</span>
+<span class="nc" id="L618">                    codenamebase = codenamebase.substring(0, slash);</span>
+                }
+
+<span class="nc" id="L621">                String dashcnb = codenamebase.replace('.', '-');</span>
+
+<span class="nc" id="L623">                buff.append(&quot;    &lt;extension name='&quot;).</span>
+<span class="nc" id="L624">                        append(codenamebase).append(&quot;' href='&quot;).</span>
+<span class="nc" id="L625">                        append(masterPrefix).</span>
+<span class="nc" id="L626">                        append(dashcnb).</span>
+<span class="nc" id="L627">                        append(&quot;.jnlp' /&gt;\n&quot;);</span>
+<span class="nc" id="L628">            }</span>
+        }
+<span class="nc" id="L630">        return buff.toString();</span>
+
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

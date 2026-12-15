@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AdaptNbVersion.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">AdaptNbVersion.java</span></div><h1>AdaptNbVersion.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.StringTokenizer;
+import java.util.TimeZone;
+
+/**
+ * will try to convert the maven version number to a NetBeans friendly version
+ * number.
+ *
+ * @author Milos Kleint
+ *
+ */
+<span class="nc" id="L33">public class AdaptNbVersion {</span>
+
+    public static final String TYPE_SPECIFICATION = &quot;spec&quot;; //NOI18N
+    public static final String TYPE_IMPLEMENTATION = &quot;impl&quot;; //NOI18N
+    private static final String SNAPSHOT = &quot;SNAPSHOT&quot;; //NOI18N
+
+    public static String adaptVersion(String version, Object type, Date date) {
+<span class="fc" id="L40">        StringTokenizer tok = new StringTokenizer(version, &quot;.&quot;);</span>
+<span class="fc bfc" id="L41" title="All 4 branches covered.">        if (SNAPSHOT.equals(version) &amp;&amp; TYPE_IMPLEMENTATION.equals(type)) {</span>
+<span class="fc" id="L42">            return &quot;0.0.0.&quot; + generateSnapshotValue(date);</span>
+        }
+<span class="fc" id="L44">        StringBuilder toReturn = new StringBuilder();</span>
+<span class="fc bfc" id="L45" title="All 2 branches covered.">        while (tok.hasMoreTokens()) {</span>
+<span class="fc" id="L46">            String token = tok.nextToken();</span>
+<span class="fc bfc" id="L47" title="All 2 branches covered.">            if (TYPE_IMPLEMENTATION.equals(type)) {</span>
+<span class="fc" id="L48">                int snapshotIndex = token.indexOf(SNAPSHOT);</span>
+<span class="fc bfc" id="L49" title="All 2 branches covered.">                if (snapshotIndex &gt; 0) {</span>
+<span class="fc" id="L50">                    String repl = token.substring(0, snapshotIndex) + generateSnapshotValue(date);</span>
+<span class="pc bpc" id="L51" title="1 of 2 branches missed.">                    if (token.length() &gt; snapshotIndex + SNAPSHOT.length()) {</span>
+<span class="nc" id="L52">                        repl = token.substring(</span>
+<span class="nc" id="L53">                                snapshotIndex + SNAPSHOT.length());</span>
+                    }
+<span class="fc" id="L55">                    token = repl;</span>
+                }
+            }
+<span class="fc bfc" id="L58" title="All 2 branches covered.">            if (TYPE_SPECIFICATION.equals(type)) {</span>
+                // strip the trailing -RC1, -BETA5, -SNAPSHOT
+<span class="fc bfc" id="L60" title="All 2 branches covered.">                if (token.indexOf('-') &gt; 0) {</span>
+<span class="fc" id="L61">                    token = token.substring(0, token.indexOf('-'));</span>
+<span class="fc bfc" id="L62" title="All 2 branches covered.">                } else if (token.indexOf('_') &gt; 0) {</span>
+<span class="fc" id="L63">                    token = token.substring(0, token.indexOf('_'));</span>
+                }
+                try {
+<span class="fc" id="L66">                    int intValue = Integer.parseInt(token);</span>
+<span class="fc" id="L67">                    token = Integer.toString(intValue);</span>
+<span class="fc" id="L68">                } catch (NumberFormatException exc) {</span>
+                    // ignore, will just not be added to the
+<span class="fc" id="L70">                    token = &quot;&quot;;</span>
+<span class="fc" id="L71">                }</span>
+            }
+<span class="fc bfc" id="L73" title="All 2 branches covered.">            if (!token.isEmpty()) {</span>
+<span class="fc bfc" id="L74" title="All 2 branches covered.">                if (toReturn.length() != 0) {</span>
+<span class="fc" id="L75">                    toReturn.append(&quot;.&quot;);</span>
+                }
+<span class="fc" id="L77">                toReturn.append(token);</span>
+            }
+
+<span class="fc" id="L80">        }</span>
+<span class="fc bfc" id="L81" title="All 2 branches covered.">        if (toReturn.length() == 0) {</span>
+<span class="fc" id="L82">            toReturn.append(&quot;0.0.0&quot;);</span>
+        }
+<span class="fc" id="L84">        String result = toReturn.toString();</span>
+<span class="fc bfc" id="L85" title="All 2 branches covered.">        if (TYPE_SPECIFICATION.equals(type)) {</span>
+<span class="fc" id="L86">            result = computeSpecificationVersion(result);</span>
+        }
+<span class="fc" id="L88">        return result;</span>
+    }
+
+    private static String generateSnapshotValue(Date date) {
+<span class="fc" id="L92">        SimpleDateFormat dateFormat = new SimpleDateFormat(&quot;yyyyMMdd&quot;);</span>
+<span class="fc" id="L93">        dateFormat.setTimeZone(TimeZone.getTimeZone(&quot;UTC&quot;));</span>
+<span class="fc" id="L94">        return dateFormat.format(date);</span>
+    }
+
+    private static String computeSpecificationVersion(String v) {
+<span class="fc" id="L98">        int pos = -1;</span>
+<span class="fc bfc" id="L99" title="All 2 branches covered.">        for (int i = 0; i &lt; 3; i++) {</span>
+<span class="fc" id="L100">            pos = v.indexOf('.', pos + 1);</span>
+<span class="fc bfc" id="L101" title="All 2 branches covered.">            if (pos == -1) {</span>
+<span class="fc" id="L102">                return v;</span>
+            }
+        }
+<span class="fc" id="L105">        return v.substring(0, pos);</span>
+    }
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

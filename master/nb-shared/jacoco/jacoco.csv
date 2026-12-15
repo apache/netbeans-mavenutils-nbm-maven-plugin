@@ -1,0 +1,4 @@
+GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED,COMPLEXITY_MISSED,COMPLEXITY_COVERED,METHOD_MISSED,METHOD_COVERED
+Apache NetBeans Maven Utilities - NBM Shared lib Plugins Utilities,org.apache.netbeans.nbm.utils,AbstractNetbeansMojo,87,0,0,0,27,0,3,0,3,0
+Apache NetBeans Maven Utilities - NBM Shared lib Plugins Utilities,org.apache.netbeans.nbm.utils,ExamineManifest,237,435,39,37,57,116,43,22,14,13
+Apache NetBeans Maven Utilities - NBM Shared lib Plugins Utilities,org.apache.netbeans.nbm.utils,AbstractNetbeansMojo.new BuildListener() {...},97,0,6,0,24,0,12,0,8,0

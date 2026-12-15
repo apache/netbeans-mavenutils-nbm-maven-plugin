@@ -1,0 +1,1 @@
+typeSearchIndex = [{"l":"All Classes and Interfaces","u":"allclasses-index.html"},{"p":"org.apache.netbeans.utilities.nb_repository_plugin","l":"HelpMojo"},{"p":"org.apache.netbeans.nbm.repository","l":"PopulateRepositoryMojo"}];updateSearchResults();

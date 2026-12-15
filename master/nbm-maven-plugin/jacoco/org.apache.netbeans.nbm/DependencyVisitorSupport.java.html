@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DependencyVisitorSupport.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">DependencyVisitorSupport.java</span></div><h1>DependencyVisitorSupport.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import org.apache.maven.plugin.logging.Log;
+import org.apache.netbeans.nbm.utils.ExamineManifest;
+import org.eclipse.aether.artifact.Artifact;
+import org.eclipse.aether.graph.DependencyVisitor;
+import org.eclipse.aether.util.artifact.JavaScopes;
+
+import java.util.List;
+
+
+/**
+ * Visitor support class.
+ */
+public abstract class DependencyVisitorSupport implements DependencyVisitor {
+    protected final Log log;
+    protected final Artifacts artifacts;
+
+<span class="fc" id="L38">    public DependencyVisitorSupport(Log log, Artifacts artifacts) {</span>
+<span class="fc" id="L39">        this.log = log;</span>
+<span class="fc" id="L40">        this.artifacts = artifacts;</span>
+<span class="fc" id="L41">    }</span>
+
+    protected boolean matchesLibrary(Artifact artifact, String scope, List&lt;String&gt; libraries, ExamineManifest depExaminator, boolean useOsgiDependencies) {
+<span class="fc" id="L44">        String artId = artifact.getArtifactId();</span>
+<span class="fc" id="L45">        String grId = artifact.getGroupId();</span>
+<span class="fc" id="L46">        String id = grId + &quot;:&quot; + artId;</span>
+<span class="fc" id="L47">        boolean explicit = libraries.remove(id);</span>
+<span class="fc bfc" id="L48" title="All 2 branches covered.">        if (explicit) {</span>
+<span class="fc" id="L49">            log.debug(id + &quot; included as module library, explicitly declared in module descriptor.&quot;);</span>
+<span class="fc" id="L50">            return explicit;</span>
+        }
+<span class="fc bfc" id="L52" title="All 4 branches covered.">        if (JavaScopes.PROVIDED.equals(scope) || JavaScopes.SYSTEM.equals(scope)) {</span>
+<span class="fc" id="L53">            log.debug(id + &quot; omitted as module library, has scope 'provided/system'&quot;);</span>
+<span class="fc" id="L54">            return false;</span>
+        }
+<span class="fc bfc" id="L56" title="All 2 branches covered.">        if (&quot;nbm&quot;.equals(artifacts.getArtifactType(artifact).getId())) {</span>
+<span class="fc" id="L57">            return false;</span>
+        }
+<span class="pc bpc" id="L59" title="3 of 6 branches missed.">        if (depExaminator.isNetBeansModule() || (useOsgiDependencies &amp;&amp; depExaminator.isOsgiBundle())) {</span>
+            //TODO I can see how someone might want to include an osgi bundle as library, not dependency.
+            // I guess it won't matter much in 6.9+, in older versions it could be a problem.
+<span class="fc" id="L62">            return false;</span>
+        }
+<span class="fc" id="L64">        log.debug(id + &quot; included as module library, squeezed through all the filters.&quot;);</span>
+<span class="fc" id="L65">        return true;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

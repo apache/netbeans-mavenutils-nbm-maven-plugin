@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>RunPlatformAppMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">RunPlatformAppMojo.java</span></div><h1>RunPlatformAppMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.File;
+import java.util.List;
+import java.util.ArrayList;
+import org.apache.maven.plugin.AbstractMojo;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
+import org.apache.maven.project.MavenProject;
+import org.codehaus.plexus.util.Os;
+import org.codehaus.plexus.util.cli.CommandLineUtils;
+import org.codehaus.plexus.util.cli.Commandline;
+import org.codehaus.plexus.util.cli.StreamConsumer;
+
+/**
+ * Run a branded application on top of NetBeans Platform. To be used with
+ * projects with nbm-application packaging only and the project needs to be
+ * built first.
+ *
+ * @author Milos Kleint
+ *
+ */
+@Mojo(name = &quot;run-platform&quot;, requiresDependencyResolution = ResolutionScope.RUNTIME)
+<span class="fc" id="L45">public final class RunPlatformAppMojo extends AbstractMojo {</span>
+
+    /**
+     * The branding token for the application based on NetBeans platform.
+     */
+    @Parameter(required = true, property = &quot;netbeans.branding.token&quot;)
+    private String brandingToken;
+    /**
+     * output directory where the NetBeans application is created.
+     */
+    @Parameter(required = true, defaultValue = &quot;${project.build.directory}&quot;)
+    private File outputDirectory;
+
+    /**
+     * NetBeans user directory for the executed instance.
+     */
+    @Parameter(required = true, defaultValue = &quot;${project.build.directory}/userdir&quot;, property = &quot;netbeans.userdir&quot;)
+    private File netbeansUserdir;
+    /**
+     * additional command line arguments passed to the application. can be used
+     * to debug the IDE.
+     */
+    @Parameter(property = &quot;netbeans.run.params&quot;)
+    private String additionalArguments;
+
+    /**
+     * Attach a debugger to the application JVM. If set to &quot;true&quot;, the process
+     * will suspend and wait for a debugger to attach on port 5005. If set to
+     * some other string, that string will be appended to the
+     * &lt;code&gt;additionalArguments&lt;/code&gt;, allowing you to configure arbitrary
+     * debug-ability options (without overwriting the other options specified
+     * through the &lt;code&gt;additionalArguments&lt;/code&gt; parameter).
+     *
+     * @since 3.11
+     */
+    @Parameter(property = &quot;netbeans.run.params.debug&quot;)
+    private String debugAdditionalArguments;
+
+    /**
+     * The Maven Project.
+     *
+     */
+    @Parameter(defaultValue = &quot;${project}&quot;, required = true, readonly = true)
+    private MavenProject project;
+
+    /**
+     *
+     * @throws MojoExecutionException if an unexpected problem occurs
+     * @throws MojoFailureException if an expected problem occurs
+     */
+    @Override
+    public void execute() throws MojoExecutionException, MojoFailureException {
+<span class="fc bfc" id="L97" title="All 2 branches covered.">        if (!&quot;nbm-application&quot;.equals(project.getPackaging())) {</span>
+<span class="fc" id="L98">            throw new MojoFailureException(&quot;The nbm:run-platform goal shall be used within a NetBeans Application project only ('nbm-application' packaging)&quot;);</span>
+        }
+
+<span class="fc" id="L101">        netbeansUserdir.mkdirs();</span>
+
+<span class="fc" id="L103">        File appbasedir = new File(outputDirectory, brandingToken);</span>
+
+<span class="pc bpc" id="L105" title="1 of 2 branches missed.">        if (!appbasedir.exists()) {</span>
+<span class="nc" id="L106">            throw new MojoExecutionException(&quot;The directory that shall contain built application, doesn't exist (&quot;</span>
+<span class="nc" id="L107">                    + appbasedir.getAbsolutePath() + &quot;)\n Please invoke 'mvn install' on the project first&quot;);</span>
+        }
+
+<span class="fc" id="L110">        boolean windows = Os.isFamily(&quot;windows&quot;);</span>
+
+<span class="fc" id="L112">        Commandline cmdLine = new Commandline();</span>
+        File exec;
+<span class="pc bpc" id="L114" title="1 of 2 branches missed.">        if (windows) {</span>
+<span class="nc" id="L115">            exec = new File(appbasedir, &quot;bin&quot; + brandingToken + &quot;_w.exe&quot;);</span>
+<span class="nc bnc" id="L116" title="All 2 branches missed.">            if (!exec.exists()) { // Was removed as of nb 6.7</span>
+<span class="nc" id="L117">                exec = new File(appbasedir, &quot;bin\\&quot; + brandingToken + &quot;.exe&quot;);</span>
+                // if jdk is 32 or 64-bit
+<span class="nc" id="L119">                String jdkHome = System.getenv(&quot;JAVA_HOME&quot;);</span>
+<span class="nc bnc" id="L120" title="All 2 branches missed.">                if (jdkHome != null) {</span>
+                    /* Detect whether the JDK is 32-bit or 64-bit. Since Oracle has &quot;no plans to ship 32-bit builds of
+                    JDK 9&quot; [1] or beyond, assume 64-bit unless we can positively identify the JDK as 32-bit. The file
+                    below is confirmed to exist on 32-bit Java 8, Java 9, and Java 10 [2], and confirmed _not_ to exist
+                    on 64-bit Oracle Java 10 nor on OpenJDK 8, 9, or 10.
+
+                    [1] Mark Reinhold on 2017-09-25
+                        https://twitter.com/mreinhold/status/912311207935090689
+                    [2] Downloaded from https://www.azul.com/downloads/zulu/zulu-windows on 2018-09-05. */
+<span class="nc bnc" id="L129" title="All 2 branches missed.">                    if (!new File(jdkHome, &quot;jre\\bin\\JavaAccessBridge-32.dll&quot;).exists()</span>
+                            &amp;&amp; // 32-bit Java 8
+<span class="nc bnc" id="L131" title="All 2 branches missed.">                            !new File(jdkHome, &quot;\\bin\\javaaccessbridge-32.dll&quot;).exists()) // 32-bit Java 9 or 10</span>
+                    {
+<span class="nc" id="L133">                        File exec64 = new File(appbasedir, &quot;bin\\&quot; + brandingToken + &quot;64.exe&quot;);</span>
+<span class="nc bnc" id="L134" title="All 2 branches missed.">                        if (exec64.isFile()) {</span>
+<span class="nc" id="L135">                            exec = exec64;</span>
+                        }
+                    }
+                }
+<span class="nc" id="L139">                cmdLine.addArguments(new String[]{</span>
+                    &quot;--console&quot;, &quot;suppress&quot;
+                });
+<span class="nc" id="L142">            }</span>
+        } else {
+<span class="fc" id="L144">            exec = new File(appbasedir, &quot;bin/&quot; + brandingToken);</span>
+        }
+
+<span class="fc" id="L147">        cmdLine.setExecutable(exec.getAbsolutePath());</span>
+
+        try {
+
+<span class="fc" id="L151">            List&lt;String&gt; args = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L152">            args.add(&quot;--userdir&quot;);</span>
+<span class="fc" id="L153">            args.add(netbeansUserdir.getAbsolutePath());</span>
+<span class="fc" id="L154">            args.add(&quot;-J-Dnetbeans.logger.console=true&quot;);</span>
+<span class="fc" id="L155">            args.add(&quot;-J-ea&quot;);</span>
+<span class="fc" id="L156">            args.add(&quot;--branding&quot;);</span>
+<span class="fc" id="L157">            args.add(brandingToken);</span>
+
+            // use JAVA_HOME if set
+<span class="pc bpc" id="L160" title="1 of 2 branches missed.">            if (System.getenv(&quot;JAVA_HOME&quot;) != null) {</span>
+<span class="fc" id="L161">                args.add(&quot;--jdkhome&quot;);</span>
+<span class="fc" id="L162">                args.add(System.getenv(&quot;JAVA_HOME&quot;));</span>
+            }
+
+<span class="fc" id="L165">            cmdLine.addArguments(args.toArray(new String[0]));</span>
+<span class="fc" id="L166">            cmdLine.addArguments(CommandLineUtils.translateCommandline(additionalArguments));</span>
+<span class="fc" id="L167">            cmdLine.addArguments(CommandLineUtils.translateCommandline(getDebugAdditionalArguments()));</span>
+<span class="fc" id="L168">            getLog().info(&quot;Executing: &quot; + cmdLine);</span>
+<span class="fc" id="L169">            StreamConsumer out = new StreamConsumer() {</span>
+
+                @Override
+                public void consumeLine(String line) {
+<span class="nc" id="L173">                    getLog().info(line);</span>
+<span class="nc" id="L174">                }</span>
+            };
+<span class="nc" id="L176">            CommandLineUtils.executeCommandLine(cmdLine, out, out);</span>
+<span class="fc" id="L177">        } catch (Exception e) {</span>
+<span class="fc" id="L178">            throw new MojoExecutionException(&quot;Failed executing NetBeans&quot;, e);</span>
+<span class="nc" id="L179">        }</span>
+<span class="nc" id="L180">    }</span>
+
+    private String getDebugAdditionalArguments() {
+<span class="pc bpc" id="L183" title="1 of 2 branches missed.">        if (&quot;true&quot;.equals(debugAdditionalArguments)) {</span>
+<span class="nc" id="L184">            return &quot;-Xdebug -Xnoagent -Djava.compiler=NONE &quot;</span>
+                    + &quot;-Xrunjdwp:transport=dt_socket,server=y,suspend=y,address=5005&quot;;
+        }
+<span class="fc" id="L187">        return debugAdditionalArguments;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

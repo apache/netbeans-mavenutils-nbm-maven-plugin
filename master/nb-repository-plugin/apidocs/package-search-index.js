@@ -1,0 +1,1 @@
+packageSearchIndex = [{"l":"All Packages","u":"allpackages-index.html"},{"l":"org.apache.netbeans.nbm.repository"},{"l":"org.apache.netbeans.utilities.nb_repository_plugin"}];updateSearchResults();

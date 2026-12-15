@@ -1,0 +1,411 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../../jacoco-resources/report.gif" type="image/gif"/><title>ExamineManifest.java</title><link rel="stylesheet" href="../../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="../index.html" class="el_bundle">nb-shared</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm.utils</a> &gt; <span class="el_source">ExamineManifest.java</span></div><h1>ExamineManifest.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm.utils;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.StringTokenizer;
+import java.util.jar.Attributes;
+import java.util.jar.JarFile;
+import java.util.jar.Manifest;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.logging.Log;
+import org.codehaus.plexus.util.StringUtils;
+
+/**
+ * Tag examines the manifest of a jar file and retrieves NetBeans specific
+ * information.
+ *
+ * @author Milos Kleint
+ *
+ */
+public class ExamineManifest {
+
+    private final Log logger;
+    private File jarFile;
+    private File manifestFile;
+    private boolean netBeansModule;
+    private boolean osgiBundle;
+
+    private boolean localized;
+    private String specVersion;
+    private String implVersion;
+    private String module;
+    private String locBundle;
+    private String classpath;
+    private boolean publicPackages;
+<span class="fc" id="L60">    private boolean populateDependencies = false;</span>
+<span class="fc" id="L61">    private List&lt;String&gt; dependencyTokens = Collections.&lt;String&gt;emptyList();</span>
+<span class="fc" id="L62">    private Set&lt;String&gt; osgiImports = Collections.&lt;String&gt;emptySet();</span>
+<span class="fc" id="L63">    private Set&lt;String&gt; osgiExports = Collections.&lt;String&gt;emptySet();</span>
+
+<span class="fc" id="L65">    private boolean friendPackages = false;</span>
+<span class="fc" id="L66">    private List&lt;String&gt; friends = Collections.&lt;String&gt;emptyList();</span>
+<span class="fc" id="L67">    private List&lt;String&gt; packages = Collections.&lt;String&gt;emptyList();</span>
+
+<span class="fc" id="L69">    private List&lt;String&gt; requires = Collections.&lt;String&gt;emptyList();</span>
+
+<span class="fc" id="L71">    private List&lt;String&gt; provides = Collections.&lt;String&gt;emptyList();</span>
+    //that's the default behaviour without the special manifest entry
+<span class="fc" id="L73">    private boolean bundleAutoload = true;</span>
+
+<span class="fc" id="L75">    public ExamineManifest(Log logger) {</span>
+<span class="fc" id="L76">        this.logger = logger;</span>
+<span class="fc" id="L77">    }</span>
+
+    public void checkFile() throws MojoExecutionException {
+
+<span class="fc" id="L81">        resetExamination();</span>
+
+<span class="fc" id="L83">        Manifest mf = null;</span>
+<span class="fc bfc" id="L84" title="All 2 branches covered.">        if (jarFile != null) {</span>
+<span class="fc" id="L85">            try (JarFile jar = new JarFile(jarFile)) {</span>
+<span class="fc" id="L86">                mf = jar.getManifest();</span>
+<span class="nc" id="L87">            } catch (Exception exc) {</span>
+<span class="nc" id="L88">                throw new MojoExecutionException(&quot;Could not open &quot; + jarFile + &quot;: &quot; + exc.getMessage(), exc);</span>
+<span class="fc" id="L89">            }</span>
+<span class="pc bpc" id="L90" title="1 of 2 branches missed.">        } else if (manifestFile != null) {</span>
+<span class="fc" id="L91">            try (InputStream stream = new FileInputStream(manifestFile)) {</span>
+<span class="fc" id="L92">                mf = new Manifest(stream);</span>
+<span class="nc" id="L93">            } catch (Exception exc) {</span>
+<span class="nc" id="L94">                throw new MojoExecutionException(exc.getMessage(), exc);</span>
+<span class="fc" id="L95">            }</span>
+        }
+<span class="pc bpc" id="L97" title="1 of 2 branches missed.">        if (mf != null) {</span>
+<span class="fc" id="L98">            processManifest(mf);</span>
+        } else {
+            //MNBMODULE-22
+<span class="nc" id="L101">            File source = manifestFile;</span>
+<span class="nc bnc" id="L102" title="All 2 branches missed.">            if (source == null) {</span>
+<span class="nc" id="L103">                source = jarFile;</span>
+            }
+<span class="nc bnc" id="L105" title="All 2 branches missed.">            if (source == null) {</span>
+<span class="nc" id="L106">                logger.debug(&quot;No manifest to examine&quot;);</span>
+            } else {
+<span class="nc" id="L108">                logger.debug(&quot;Cannot find manifest entries in &quot; + source.getAbsolutePath());</span>
+            }
+        }
+<span class="fc" id="L111">    }</span>
+
+    private void resetExamination() {
+<span class="fc" id="L114">        setNetBeansModule(false);</span>
+<span class="fc" id="L115">        this.localized = false;</span>
+<span class="fc" id="L116">        this.specVersion = null;</span>
+<span class="fc" id="L117">        this.implVersion = null;</span>
+<span class="fc" id="L118">        this.module = null;</span>
+<span class="fc" id="L119">        this.locBundle = null;</span>
+<span class="fc" id="L120">        this.publicPackages = false;</span>
+<span class="fc" id="L121">        classpath = &quot;&quot;;</span>
+<span class="fc" id="L122">    }</span>
+
+    private void processManifest(Manifest mf) {
+<span class="fc" id="L125">        Attributes attrs = mf.getMainAttributes();</span>
+<span class="fc" id="L126">        this.module = attrs.getValue(&quot;OpenIDE-Module&quot;);</span>
+<span class="fc bfc" id="L127" title="All 2 branches covered.">        setNetBeansModule(getModule() != null);</span>
+<span class="fc bfc" id="L128" title="All 2 branches covered.">        if (isNetBeansModule()) {</span>
+<span class="fc" id="L129">            this.locBundle = attrs.getValue(&quot;OpenIDE-Module-Localizing-Bundle&quot;);</span>
+<span class="pc bpc" id="L130" title="1 of 2 branches missed.">            this.localized = locBundle != null;</span>
+<span class="fc" id="L131">            this.specVersion = attrs.getValue(&quot;OpenIDE-Module-Specification-Version&quot;);</span>
+<span class="fc" id="L132">            this.implVersion = attrs.getValue(&quot;OpenIDE-Module-Implementation-Version&quot;);</span>
+<span class="fc" id="L133">            String cp = attrs.getValue(Attributes.Name.CLASS_PATH);</span>
+<span class="pc bpc" id="L134" title="1 of 2 branches missed.">            classpath = cp == null ? &quot;&quot; : cp;</span>
+<span class="fc" id="L135">            String value = attrs.getValue(&quot;OpenIDE-Module-Public-Packages&quot;);</span>
+<span class="fc" id="L136">            String frList = attrs.getValue(&quot;OpenIDE-Module-Friends&quot;);</span>
+<span class="pc bpc" id="L137" title="3 of 4 branches missed.">            if (value == null || value.trim().equals(&quot;-&quot;)) {</span>
+<span class="fc" id="L138">                this.publicPackages = false;</span>
+            } else {
+<span class="nc bnc" id="L140" title="All 2 branches missed.">                if (frList != null) {</span>
+<span class="nc" id="L141">                    this.publicPackages = false;</span>
+<span class="nc" id="L142">                    String[] friendList = StringUtils.stripAll(StringUtils.split(frList, &quot;,&quot;));</span>
+<span class="nc" id="L143">                    friendPackages = true;</span>
+<span class="nc" id="L144">                    friends = Arrays.asList(friendList);</span>
+<span class="nc" id="L145">                } else {</span>
+<span class="nc" id="L146">                    this.publicPackages = true;</span>
+                }
+<span class="nc" id="L148">                String[] packageList = StringUtils.stripAll(StringUtils.split(value, &quot;,&quot;));</span>
+<span class="nc" id="L149">                packages = Arrays.asList(packageList);</span>
+            }
+<span class="fc bfc" id="L151" title="All 2 branches covered.">            if (populateDependencies) {</span>
+<span class="fc" id="L152">                String deps = attrs.getValue(&quot;OpenIDE-Module-Module-Dependencies&quot;);</span>
+<span class="pc bpc" id="L153" title="1 of 2 branches missed.">                if (deps != null) {</span>
+<span class="fc" id="L154">                    StringTokenizer tokens = new StringTokenizer(deps, &quot;,&quot;);</span>
+<span class="fc" id="L155">                    List&lt;String&gt; depList = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L156" title="All 2 branches covered.">                    while (tokens.hasMoreTokens()) {</span>
+<span class="fc" id="L157">                        String tok = tokens.nextToken();</span>
+                        //we are just interested in specification and loose dependencies.
+<span class="fc" id="L159">                        int spec = tok.indexOf('&gt;');</span>
+<span class="fc" id="L160">                        int impl = tok.indexOf('=');</span>
+<span class="fc bfc" id="L161" title="All 2 branches covered.">                        if (spec &gt; 0) {</span>
+<span class="fc" id="L162">                            tok = tok.substring(0, spec);</span>
+<span class="pc bpc" id="L163" title="1 of 2 branches missed.">                        } else if (impl &gt; 0) {</span>
+<span class="nc" id="L164">                            tok = tok.substring(0, impl);</span>
+                        }
+<span class="fc" id="L166">                        int slash = tok.indexOf('/');</span>
+<span class="fc bfc" id="L167" title="All 2 branches covered.">                        if (slash &gt; 0) {</span>
+<span class="fc" id="L168">                            tok = tok.substring(0, slash);</span>
+                        }
+<span class="fc" id="L170">                        depList.add(tok.trim().intern());</span>
+<span class="fc" id="L171">                    }</span>
+<span class="fc" id="L172">                    this.dependencyTokens = depList;</span>
+                }
+<span class="fc" id="L174">                String req = attrs.getValue(&quot;OpenIDE-Module-Requires&quot;);</span>
+<span class="fc" id="L175">                String prov = attrs.getValue(&quot;OpenIDE-Module-Provides&quot;);</span>
+<span class="fc" id="L176">                String needs = attrs.getValue(&quot;OpenIDE-Module-Needs&quot;);</span>
+<span class="pc bpc" id="L177" title="1 of 2 branches missed.">                if (prov != null) {</span>
+<span class="nc" id="L178">                    provides = Arrays.asList(StringUtils.stripAll(StringUtils.split(prov, &quot;,&quot;)));</span>
+                }
+<span class="pc bpc" id="L180" title="2 of 4 branches missed.">                if (req != null || needs != null) {</span>
+<span class="nc" id="L181">                    requires = new ArrayList&lt;&gt;();</span>
+<span class="nc bnc" id="L182" title="All 2 branches missed.">                    if (req != null) {</span>
+<span class="nc" id="L183">                        requires.addAll(Arrays.asList(StringUtils.stripAll(StringUtils.split(req, &quot;,&quot;))));</span>
+                    }
+<span class="nc bnc" id="L185" title="All 2 branches missed.">                    if (needs != null) {</span>
+<span class="nc" id="L186">                        requires.addAll(Arrays.asList(StringUtils.stripAll(StringUtils.split(needs, &quot;,&quot;))));</span>
+                    }
+                }
+            }
+
+<span class="fc" id="L191">        } else {</span>
+
+            //check osgi headers first, let nb stuff override it, making nb default
+<span class="fc" id="L194">            String bndName = attrs.getValue(&quot;Bundle-SymbolicName&quot;);</span>
+<span class="fc bfc" id="L195" title="All 2 branches covered.">            if (bndName != null) {</span>
+<span class="fc" id="L196">                this.osgiBundle = true;</span>
+<span class="fc" id="L197">                this.module</span>
+<span class="fc" id="L198">                        = bndName./* MNBMODULE-125 */replaceFirst(&quot; *;.+&quot;, &quot;&quot;)./* MNBMODULE-96 */replace('-', '_');</span>
+<span class="fc" id="L199">                this.specVersion = attrs.getValue(&quot;Bundle-Version&quot;);</span>
+<span class="fc" id="L200">                String exp = attrs.getValue(&quot;Export-Package&quot;);</span>
+<span class="fc" id="L201">                String autoload = attrs.getValue(&quot;Nbm-Maven-Plugin-Autoload&quot;);</span>
+<span class="pc bpc" id="L202" title="1 of 2 branches missed.">                if (autoload != null) {</span>
+<span class="nc" id="L203">                    bundleAutoload = Boolean.parseBoolean(autoload);</span>
+                }
+<span class="pc bpc" id="L205" title="1 of 2 branches missed.">                this.publicPackages = exp != null;</span>
+<span class="pc bpc" id="L206" title="1 of 2 branches missed.">                if (populateDependencies) {</span>
+                    //well, this doesn't appear to cover
+                    //the major way of declation dependencies in osgi - Import-Package
+<span class="fc" id="L209">                    String deps = attrs.getValue(&quot;Require-Bundle&quot;);</span>
+<span class="fc bfc" id="L210" title="All 2 branches covered.">                    if (deps != null) {</span>
+<span class="fc" id="L211">                        List&lt;String&gt; depList = new ArrayList&lt;&gt;();</span>
+                        // https://stackoverflow.com/questions/1757065
+                        // java-splitting-a-comma-separated-string-but-ignoring-commas-in-quotes
+<span class="fc bfc" id="L214" title="All 2 branches covered.">                        for (String piece : deps.split(&quot;,(?=([^\&quot;]*\&quot;[^\&quot;]*\&quot;)*[^\&quot;]*$)&quot;)) {</span>
+<span class="fc" id="L215">                            depList.add(piece.replaceFirst(&quot;;.+&quot;, &quot;&quot;).trim().intern());</span>
+                        }
+<span class="fc" id="L217">                        this.dependencyTokens = depList;</span>
+                    }
+<span class="fc" id="L219">                    String imps = attrs.getValue(&quot;Import-Package&quot;);</span>
+<span class="fc bfc" id="L220" title="All 2 branches covered.">                    if (imps != null) {</span>
+<span class="fc" id="L221">                        Set&lt;String&gt; depList = new HashSet&lt;&gt;();</span>
+                        // https://stackoverflow.com/questions/1757065
+                        // java-splitting-a-comma-separated-string-but-ignoring-commas-in-quotes
+<span class="fc bfc" id="L224" title="All 2 branches covered.">                        for (String piece : imps.split(&quot;,(?=([^\&quot;]*\&quot;[^\&quot;]*\&quot;)*[^\&quot;]*$)&quot;)) {</span>
+<span class="fc" id="L225">                            depList.add(piece.replaceFirst(&quot;;.+&quot;, &quot;&quot;).trim().intern());</span>
+                        }
+<span class="fc" id="L227">                        this.osgiImports = depList;</span>
+                    }
+<span class="fc" id="L229">                    String exps = attrs.getValue(&quot;Export-Package&quot;);</span>
+<span class="pc bpc" id="L230" title="1 of 2 branches missed.">                    if (exps != null) {</span>
+<span class="fc" id="L231">                        Set&lt;String&gt; depList = new HashSet&lt;&gt;();</span>
+                        // https://stackoverflow.com/questions/1757065
+                        // java-splitting-a-comma-separated-string-but-ignoring-commas-in-quotes
+<span class="fc bfc" id="L234" title="All 2 branches covered.">                        for (String piece : exps.split(&quot;,(?=([^\&quot;]*\&quot;[^\&quot;]*\&quot;)*[^\&quot;]*$)&quot;)) {</span>
+<span class="fc" id="L235">                            depList.add(piece.replaceFirst(&quot;;.+&quot;, &quot;&quot;).trim().intern());</span>
+                        }
+<span class="fc" id="L237">                        this.osgiExports = depList;</span>
+                    }
+
+                }
+<span class="fc" id="L241">            } else {</span>
+
+                // for non-netbeans, non-osgi jars.
+<span class="fc" id="L244">                this.specVersion = attrs.getValue(&quot;Specification-Version&quot;);</span>
+<span class="fc" id="L245">                this.implVersion = attrs.getValue(&quot;Implementation-Version&quot;);</span>
+<span class="fc" id="L246">                this.module = attrs.getValue(&quot;Package&quot;);</span>
+<span class="fc" id="L247">                this.publicPackages = false;</span>
+<span class="fc" id="L248">                classpath = &quot;&quot;;</span>
+                /*    if ( module != null )
+                {
+                // now we have the package to make it a module definition, add the version there..
+                module = module + &quot;/1&quot;;
+                }
+                 */
+<span class="pc bpc" id="L255" title="1 of 2 branches missed.">                if (getModule() == null) {</span>
+                    // do we want to do that?
+<span class="fc" id="L257">                    this.module = attrs.getValue(&quot;Extension-Name&quot;);</span>
+                }
+            }
+        }
+
+<span class="fc" id="L262">    }</span>
+
+    /**
+     * The jar file to examine. It is exclusive with manifestFile.
+     *
+     * @param jarFileLoc jar file
+     */
+    public void setJarFile(File jarFileLoc) {
+<span class="fc" id="L270">        jarFile = jarFileLoc;</span>
+<span class="fc" id="L271">    }</span>
+
+    /**
+     * Manifest file to be examined. It is exclusive with jarFile.
+     *
+     * @param manifestFileLoc manifest file
+     */
+    public void setManifestFile(File manifestFileLoc) {
+<span class="fc" id="L279">        manifestFile = manifestFileLoc;</span>
+<span class="fc" id="L280">    }</span>
+
+    /**
+     * Either call {@link #setJarFile} or {@link #setManifestFile} as
+     * appropriate.
+     *
+     * @param artifactFileLoc a JAR or folder
+     */
+    public void setArtifactFile(File artifactFileLoc) {
+<span class="nc bnc" id="L289" title="All 2 branches missed.">        if (artifactFileLoc.isFile()) {</span>
+<span class="nc" id="L290">            setJarFile(artifactFileLoc);</span>
+<span class="nc bnc" id="L291" title="All 2 branches missed.">        } else if (artifactFileLoc.isDirectory()) {</span>
+<span class="nc" id="L292">            File mani = new File(artifactFileLoc, &quot;META-INF/MANIFEST.MF&quot;);</span>
+<span class="nc bnc" id="L293" title="All 2 branches missed.">            if (mani.isFile()) {</span>
+<span class="nc" id="L294">                setManifestFile(mani);</span>
+            } // else e.g. jarprj/target/classes has no manifest, so nothing to examine
+<span class="nc" id="L296">        } else {</span>
+<span class="nc" id="L297">            throw new IllegalArgumentException(artifactFileLoc.getAbsolutePath());</span>
+        }
+<span class="nc" id="L299">    }</span>
+
+    public String getClasspath() {
+<span class="fc" id="L302">        return classpath;</span>
+    }
+
+    public boolean isNetBeansModule() {
+<span class="fc" id="L306">        return netBeansModule;</span>
+    }
+
+    public void setNetBeansModule(boolean netBeansModule) {
+<span class="fc" id="L310">        this.netBeansModule = netBeansModule;</span>
+<span class="fc" id="L311">    }</span>
+
+    public boolean isLocalized() {
+<span class="nc" id="L314">        return localized;</span>
+    }
+
+    public String getSpecVersion() {
+<span class="fc" id="L318">        return specVersion;</span>
+    }
+
+    public String getImplVersion() {
+<span class="nc" id="L322">        return implVersion;</span>
+    }
+
+    /**
+     * Code name base of the module only. Does not include any release version.
+     *
+     * @return module code name base
+     */
+    public String getModule() {
+<span class="fc bfc" id="L331" title="All 2 branches covered.">        return module != null ? module.replaceFirst(&quot;/\\d+$&quot;, &quot;&quot;) : module;</span>
+    }
+
+    /**
+     * Full name of module: code name base, then optionally slash and major
+     * release version.
+     *
+     * @return module full name
+     */
+    public String getModuleWithRelease() {
+<span class="fc" id="L341">        return module;</span>
+    }
+
+    /**
+     * returns true if there are defined public packages and there is no friend
+     * declaration.
+     *
+     * @return true if has public package
+     */
+    public boolean hasPublicPackages() {
+<span class="fc" id="L351">        return publicPackages;</span>
+    }
+
+    public void setPopulateDependencies(boolean populateDependencies) {
+<span class="fc" id="L355">        this.populateDependencies = populateDependencies;</span>
+<span class="fc" id="L356">    }</span>
+
+    public List&lt;String&gt; getDependencyTokens() {
+<span class="fc" id="L359">        return dependencyTokens;</span>
+    }
+
+    /**
+     * returns true if both public packages and friend list are declared.
+     *
+     * @return true if has friend package
+     */
+    public boolean hasFriendPackages() {
+<span class="nc" id="L368">        return friendPackages;</span>
+    }
+
+    public List&lt;String&gt; getFriends() {
+<span class="nc" id="L372">        return friends;</span>
+    }
+
+    /**
+     * list of package statements from OpenIDE-Module-Public-Packages. All items
+     * end with .
+     *
+     *
+     * @return list of package
+     */
+    public List&lt;String&gt; getPackages() {
+<span class="nc" id="L383">        return packages;</span>
+    }
+
+    public boolean isOsgiBundle() {
+<span class="nc" id="L387">        return osgiBundle;</span>
+    }
+
+    public Set&lt;String&gt; getOsgiImports() {
+<span class="fc" id="L391">        return osgiImports;</span>
+    }
+
+    public Set&lt;String&gt; getOsgiExports() {
+<span class="fc" id="L395">        return osgiExports;</span>
+    }
+
+    public List&lt;String&gt; getNetBeansRequiresTokens() {
+<span class="nc" id="L399">        return requires;</span>
+    }
+
+    public List&lt;String&gt; getNetBeansProvidesTokens() {
+<span class="nc" id="L403">        return provides;</span>
+    }
+
+    public boolean isBundleAutoload() {
+<span class="fc" id="L407">        return bundleAutoload;</span>
+    }
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

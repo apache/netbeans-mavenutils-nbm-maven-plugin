@@ -1,0 +1,6 @@
+org.apache.netbeans.nbm
+org.apache.netbeans.nbm.handlers
+org.apache.netbeans.nbm.lifecycle
+org.apache.netbeans.nbm.model
+org.apache.netbeans.nbm.model.io.xpp3
+org.apache.netbeans.utilities.nbm_maven_plugin

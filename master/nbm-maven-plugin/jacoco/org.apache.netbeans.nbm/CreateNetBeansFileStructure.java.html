@@ -1,0 +1,579 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CreateNetBeansFileStructure.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">CreateNetBeansFileStructure.java</span></div><h1>CreateNetBeansFileStructure.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Hashtable;
+import java.util.List;
+import java.util.Map;
+import java.util.jar.Attributes;
+import java.util.jar.JarFile;
+import java.util.jar.JarInputStream;
+import java.util.jar.Manifest;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import javax.inject.Inject;
+
+import org.apache.maven.RepositoryUtils;
+import org.apache.maven.model.Resource;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.project.MavenProjectHelper;
+import org.apache.maven.project.ProjectDependenciesResolver;
+import org.apache.maven.shared.filtering.MavenFilteringException;
+import org.apache.maven.shared.filtering.MavenResourcesExecution;
+import org.apache.maven.shared.filtering.MavenResourcesFiltering;
+import org.apache.netbeans.nbm.model.NbmResource;
+import org.apache.netbeans.nbm.model.NetBeansModule;
+import org.apache.netbeans.nbm.utils.ExamineManifest;
+import org.apache.tools.ant.BuildException;
+import org.apache.tools.ant.Project;
+import org.apache.tools.ant.taskdefs.Copy;
+import org.apache.tools.ant.taskdefs.Jar;
+import org.apache.tools.ant.types.FileSet;
+import org.apache.tools.ant.types.Path;
+import org.apache.tools.ant.types.PatternSet;
+import org.apache.tools.ant.util.FileUtils;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.artifact.Artifact;
+import org.netbeans.nbbuild.CreateModuleXML;
+import org.netbeans.nbbuild.MakeListOfNBM;
+import org.codehaus.plexus.util.ReaderFactory;
+import org.codehaus.plexus.util.StringUtils;
+import org.netbeans.nbbuild.JHIndexer;
+
+/**
+ * Create the NetBeans module directory structure, a prerequisite for nbm
+ * creation and cluster creation.
+ *
+ *
+ * @author Milos Kleint
+ *
+ */
+public abstract class CreateNetBeansFileStructure extends AbstractNbmMojo {
+
+    /**
+     * NetBeans module assembly build directory. directory where the the
+     * NetBeans jar and nbm file get constructed.
+     */
+    @Parameter(defaultValue = &quot;${project.build.directory}/nbm&quot;, property = &quot;maven.nbm.buildDir&quot;)
+    protected File nbmBuildDir;
+    /**
+     * Build directory
+     */
+    @Parameter(required = true, readonly = true, property = &quot;project.build.directory&quot;)
+    protected File buildDir;
+    /**
+     * Name of the jar packaged by the jar:jar plugin
+     */
+    @Parameter(alias = &quot;jarname&quot;, property = &quot;project.build.finalName&quot;)
+    protected String finalName;
+    /**
+     * a NetBeans module descriptor containing dependency information and more..
+     *
+     * @deprecated all content from the module descriptor can be defined as
+     * plugin configuration now, will be removed in future
+     */
+    @Deprecated
+    @Parameter(defaultValue = &quot;${basedir}/src/main/nbm/module.xml&quot;)
+    protected File descriptor;
+    /**
+     * NetBeans module's cluster. Replaces the cluster element in module
+     * descriptor.
+     *
+     */
+    @Parameter(required = true, defaultValue = &quot;extra&quot;)
+    protected String cluster;
+    /**
+     * The location of JavaHelp sources for the project. The documentation
+     * itself is expected to be in the directory structure based on codenamebase
+     * of the module. eg. if your codenamebase is
+     * &quot;org.netbeans.modules.apisupport&quot;, then the actual docs files shall go to
+     * ${basedir}/src/main/javahelp/org/netbeans/modules/apisupport/docs.
+     *
+     * @deprecated Obsolete as of NetBeans 7.0 with &amp;#64;HelpSetRegistration.
+     * @since 2.7
+     */
+    @Deprecated
+    @Parameter(defaultValue = &quot;${basedir}/src/main/javahelp&quot;)
+    protected File nbmJavahelpSource;
+
+    /**
+     * A list of additional resources to include in the NBM file. (Not in the
+     * module JAR; see &lt;code&gt;InstalledFileLocator&lt;/code&gt; for retrieval.)
+     * Supersedes similarly-named configuration in the module descriptor file.
+     * &lt;p&gt;
+     * For example, to include native libraries:&lt;/p&gt;
+     *
+     * &lt;pre&gt;
+     * &amp;lt;nbmResource&amp;gt;
+     * &amp;nbsp;&amp;nbsp;&amp;lt;directory&amp;gt;src/main/libs&amp;lt;/directory&amp;gt;
+     * &amp;nbsp;&amp;nbsp;&amp;lt;targetPath&amp;gt;modules/lib&amp;lt;/targetPath&amp;gt;
+     * &amp;nbsp;&amp;nbsp;&amp;lt;includes&amp;gt;
+     * &amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;lt;include&amp;gt;*.dll&amp;lt;/include&amp;gt;
+     * &amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;lt;include&amp;gt;*.so&amp;lt;/include&amp;gt;
+     * &amp;nbsp;&amp;nbsp;&amp;lt;/includes&amp;gt;
+     * &amp;lt;/nbmResource&amp;gt;
+     * &lt;/pre&gt;
+     *
+     * @since 3.2
+     */
+    @Parameter
+    protected Resource[] nbmResources;
+
+    /**
+     * The character encoding scheme to be applied when filtering nbm resources.
+     *
+     * @since 3.2
+     */
+    @Parameter(property = &quot;encoding&quot;, defaultValue = &quot;${project.build.sourceEncoding}&quot;)
+    protected String encoding;
+
+    /**
+     * Deployment type of the module, allowed values are
+     * &lt;code&gt;normal&lt;/code&gt;,&lt;code&gt;eager&lt;/code&gt;,&lt;code&gt;autoload&lt;/code&gt;,
+     * &lt;code&gt;disabled&lt;/code&gt;.
+     * &lt;p&gt;
+     * &lt;code&gt;autoload&lt;/code&gt; - Such a module is automatically enabled when some
+     * other module requires it and automatically disabled otherwise.&lt;/p&gt;
+     * &lt;p&gt;
+     * &lt;code&gt;eager&lt;/code&gt; - This module type gets automatically enabled when all
+     * it's dependencies are satisfied. Disabled otherwise.&lt;/p&gt;
+     * &lt;p&gt;
+     * &lt;code&gt;normal&lt;/code&gt; - This is the default value. This kind of module is
+     * enabled/disabled manually by the user. It installs enabled.&lt;/p&gt;
+     * &lt;p&gt;
+     * &lt;code&gt;disabled&lt;/code&gt; - This kind of module is enabled/disabled manually
+     * by the user. It installs disabled. Since 3.11&lt;/p&gt;
+     *
+     * For details, see
+     * &lt;a href=&quot;https://bits.netbeans.org/dev/javadoc/org-openide-modules/org/openide/modules/doc-files/api.html#enablement&quot;&gt;Netbeans
+     * Module system docs&lt;/a&gt;
+     *
+     * Since 3.14, for autoload and eager modules, we automatically set
+     * AutoUpdate-Show-In-Client manifest entry to false, if not defined already
+     * otherwise in the manifest. See issue
+     * &lt;a href=&quot;http://jira.codehaus.org/browse/MNBMODULE-194&quot;&gt;MNBMODULE-194&lt;/a&gt;
+     *
+     *
+     * @since 3.8
+     */
+    @Parameter(defaultValue = &quot;normal&quot;)
+    protected String moduleType;
+
+    /**
+     * codename base of the module, uniquely identifying the module within the
+     * NetBeans runtime. usually the package name equivalent. Can include the
+     * major release version. See
+     * &lt;a href=&quot;https://bits.netbeans.org/dev/javadoc/org-openide-modules/org/openide/modules/doc-files/api.html#how-manifest&quot;&gt;
+     * NetBeans Module system docs&lt;/a&gt;
+     *
+     * @since 3.8
+     */
+    @Parameter(defaultValue = &quot;${project.groupId}.${project.artifactId}&quot;)
+    protected String codeNameBase;
+
+    /**
+     * list of groupId:artifactId pairs describing libraries that go into the
+     * nbm file and will only include the .external reference in the nbm instead
+     * of the actual binary. See
+     * &lt;a href=&quot;https://bz.apache.org/netbeans/show_bug.cgi?id=195041&quot;&gt;NetBeans
+     * issue #195041&lt;/a&gt; for details. Please note that the scheme will only work
+     * for artifacts present in central repository but no effort is made at
+     * build time to enforce that. Additionally at runtime when installing the
+     * module, the user has to be online and be capable of reaching central
+     * using maven. You have been warned.
+     *
+     * @since 3.8
+     */
+    @Parameter
+    protected List&lt;String&gt; externals;
+
+    //items used by the CreateNBMMojo.
+    protected Project antProject;
+    protected NetBeansModule module;
+    protected File clusterDir;
+    protected String moduleJarName;
+
+    protected final MavenResourcesFiltering mavenResourcesFiltering;
+
+    @Inject
+    public CreateNetBeansFileStructure(RepositorySystem repositorySystem, MavenProjectHelper mavenProjectHelper, ProjectDependenciesResolver projectDependenciesResolver, Artifacts artifacts, MavenResourcesFiltering mavenResourcesFiltering) {
+<span class="fc" id="L232">        super(repositorySystem, mavenProjectHelper, projectDependenciesResolver, artifacts);</span>
+<span class="fc" id="L233">        this.mavenResourcesFiltering = mavenResourcesFiltering;</span>
+<span class="fc" id="L234">    }</span>
+
+    @Override
+    public void execute() throws MojoExecutionException, MojoFailureException {
+<span class="fc" id="L238">        antProject = registerNbmAntTasks();</span>
+<span class="pc bpc" id="L239" title="2 of 4 branches missed.">        if (descriptor != null &amp;&amp; descriptor.exists()) {</span>
+<span class="nc" id="L240">            module = readModuleDescriptor(descriptor);</span>
+        } else {
+<span class="fc" id="L242">            module = createDefaultDescriptor(project, false);</span>
+        }
+        //same moduleType related code in NetBeansManifestUpdateMojo.java
+<span class="fc" id="L245">        String type = moduleType;</span>
+<span class="pc bpc" id="L246" title="2 of 4 branches missed.">        if (&quot;normal&quot;.equals(type) &amp;&amp; module.getModuleType() != null) {</span>
+<span class="nc" id="L247">            type = module.getModuleType();</span>
+<span class="nc" id="L248">            getLog().warn(&quot;moduleType in module descriptor is deprecated, use the plugin's parameter moduleType&quot;);</span>
+        }
+<span class="pc bpc" id="L250" title="7 of 8 branches missed.">        if (!&quot;normal&quot;.equals(type) &amp;&amp; !&quot;autoload&quot;.equals(type) &amp;&amp; !&quot;eager&quot;.equals(type) &amp;&amp; !&quot;disabled&quot;.equals(</span>
+                type)) {
+<span class="nc" id="L252">            getLog().error(&quot;Only 'normal,autoload,eager,disabled' are allowed values in the moduleType parameter&quot;);</span>
+        }
+<span class="fc" id="L254">        boolean autoload = &quot;autoload&quot;.equals(type);</span>
+<span class="fc" id="L255">        boolean eager = &quot;eager&quot;.equals(type);</span>
+<span class="fc" id="L256">        boolean disabled = &quot;disabled&quot;.equals(type);</span>
+        // 1. initialization
+<span class="fc" id="L258">        String moduleName = codeNameBase;</span>
+<span class="pc bpc" id="L259" title="1 of 2 branches missed.">        if (module.getCodeNameBase() != null) {</span>
+<span class="nc" id="L260">            moduleName = module.getCodeNameBase();</span>
+<span class="nc" id="L261">            getLog().warn(&quot;codeNameBase in module descriptor is deprecated, use the plugin's parameter codeNameBase&quot;);</span>
+        }
+<span class="fc" id="L263">        moduleName = NetBeansManifestUpdateMojo.stripVersionFromCodebaseName(moduleName.replaceAll(&quot;-&quot;, &quot;.&quot;));</span>
+<span class="fc" id="L264">        moduleJarName = moduleName.replace('.', '-');</span>
+<span class="pc bpc" id="L265" title="2 of 4 branches missed.">        if (&quot;extra&quot;.equals(cluster) &amp;&amp; module.getCluster() != null) {</span>
+<span class="nc" id="L266">            getLog().warn(&quot;Parameter cluster in module descriptor is deprecated, use the plugin configuration element.&quot;);</span>
+<span class="nc" id="L267">            cluster = module.getCluster();</span>
+        }
+<span class="fc" id="L269">        File jarFile = new File(buildDir, finalName + &quot;.jar&quot;);</span>
+<span class="fc" id="L270">        clusterDir = new File(nbmBuildDir, &quot;clusters&quot; + File.separator + cluster);</span>
+<span class="fc" id="L271">        File moduleJarLocation = new File(clusterDir, &quot;modules&quot;);</span>
+<span class="fc" id="L272">        moduleJarLocation.mkdirs();</span>
+
+        //2. create nbm resources
+<span class="fc" id="L275">        File moduleFile = new File(moduleJarLocation, moduleJarName + &quot;.jar&quot;);</span>
+
+        try {
+<span class="fc" id="L278">            getLog().info(&quot;Copying module JAR to &quot; + moduleJarLocation);</span>
+<span class="fc" id="L279">            FileUtils.getFileUtils().copyFile(jarFile, moduleFile, null, true, false);</span>
+<span class="nc" id="L280">        } catch (IOException x) {</span>
+<span class="nc" id="L281">            throw new MojoExecutionException(&quot;Cannot copy module JAR&quot;, x);</span>
+<span class="fc" id="L282">        }</span>
+
+<span class="fc" id="L284">        try (JarInputStream jis = new JarInputStream(Files.newInputStream(jarFile.toPath()))) {</span>
+<span class="fc" id="L285">            Manifest m = jis.getManifest();</span>
+<span class="fc" id="L286">            Attributes a = m.getMainAttributes();</span>
+<span class="fc" id="L287">            String classPath = (String) a.remove(new Attributes.Name(&quot;X-Class-Path&quot;));</span>
+
+<span class="pc bpc" id="L289" title="1 of 2 branches missed.">            if (classPath != null) {</span>
+                // update the manifest
+<span class="nc" id="L291">                getLog().info(&quot;Updating manifest of copied module JAR&quot;);</span>
+<span class="nc" id="L292">                a.putValue(&quot;Class-Path&quot;, classPath);</span>
+<span class="nc" id="L293">                a.remove(new Attributes.Name(&quot;Maven-Class-Path&quot;));</span>
+
+<span class="nc" id="L295">                try (FileSystem fs = FileSystems.newFileSystem(moduleFile.toPath(), (ClassLoader) null)) {</span>
+<span class="nc" id="L296">                    try (BufferedOutputStream mfWriter</span>
+<span class="nc" id="L297">                            = new BufferedOutputStream(Files.newOutputStream(fs.getPath(JarFile.MANIFEST_NAME)))) {</span>
+<span class="nc" id="L298">                        m.write(mfWriter);</span>
+<span class="nc" id="L299">                    } catch (IOException ioex) {</span>
+<span class="nc" id="L300">                        throw new MojoExecutionException(&quot;Could not overwrite manifest entry&quot;, ioex);</span>
+<span class="nc" id="L301">                    }</span>
+<span class="nc" id="L302">                } catch (IOException ex) {</span>
+<span class="nc" id="L303">                    throw new MojoExecutionException(&quot;Unable to create zip filesystem&quot;, ex);</span>
+<span class="nc" id="L304">                }</span>
+            }
+<span class="nc" id="L306">        } catch (IOException x) {</span>
+<span class="nc" id="L307">            throw new MojoExecutionException(&quot;Could not read manifest of module JAR&quot;, x);</span>
+<span class="fc" id="L308">        }</span>
+
+<span class="fc" id="L310">        ExamineManifest modExaminator = new ExamineManifest(getLog());</span>
+<span class="fc" id="L311">        modExaminator.setJarFile(moduleFile);</span>
+<span class="fc" id="L312">        modExaminator.checkFile();</span>
+<span class="fc" id="L313">        String classpathValue = modExaminator.getClasspath();</span>
+
+<span class="pc bpc" id="L315" title="1 of 2 branches missed.">        if (module != null) {</span>
+            // copy libraries to the designated place..
+<span class="fc" id="L317">            Collection&lt;Artifact&gt; runtimeArtifacts = RepositoryUtils.toArtifacts(MavenInfraUtils.getRuntimeArtifacts(project));</span>
+<span class="fc bfc" id="L318" title="All 2 branches covered.">            for (Artifact artifact : runtimeArtifacts) {</span>
+<span class="fc" id="L319">                File source = artifact.getFile();</span>
+
+<span class="fc" id="L321">                String path = NetBeansManifestUpdateMojo.artifactToClassPathEntry(artifact, codeNameBase);</span>
+
+<span class="pc bpc" id="L323" title="1 of 2 branches missed.">                if (classpathValue.contains(path)) {</span>
+<span class="nc" id="L324">                    File target = new File(moduleJarLocation, path);</span>
+
+<span class="nc" id="L326">                    File targetDir = target.getParentFile();</span>
+<span class="nc" id="L327">                    targetDir.mkdirs();</span>
+
+                    try {
+<span class="nc" id="L330">                        FileUtils.getFileUtils().copyFile(source, target, null, true, false);</span>
+<span class="nc bnc" id="L331" title="All 4 branches missed.">                        if (externals != null &amp;&amp; externals.contains(artifact.getGroupId() + &quot;:&quot; + artifact.getArtifactId())) {// MNBMODULE-138</span>
+
+<span class="nc" id="L333">                            String name = target.getName();</span>
+<span class="nc" id="L334">                            getLog().info(&quot;Using *.external replacement for &quot; + name);</span>
+<span class="nc" id="L335">                            try (PrintWriter external = new PrintWriter(new File(targetDir, name + &quot;.external&quot;), StandardCharsets.UTF_8)) {</span>
+<span class="nc" id="L336">                                writeExternal(super.artifacts, external, artifact);</span>
+                            }
+                        }
+<span class="nc" id="L339">                    } catch (IOException ex) {</span>
+<span class="nc" id="L340">                        getLog().error(&quot;Cannot copy library jar&quot;);</span>
+<span class="nc" id="L341">                        throw new MojoExecutionException(&quot;Cannot copy library jar&quot;, ex);</span>
+<span class="nc" id="L342">                    }</span>
+                }
+<span class="fc" id="L344">            }</span>
+<span class="pc bpc" id="L345" title="1 of 2 branches missed.">            if (nbmResources != null) {</span>
+<span class="nc" id="L346">                copyNbmResources();</span>
+            }
+<span class="fc" id="L348">            copyDeprecatedNbmResources();</span>
+        }
+
+        //javahelp stuff.
+<span class="pc bpc" id="L352" title="1 of 2 branches missed.">        if (nbmJavahelpSource.exists()) {</span>
+<span class="nc" id="L353">            getLog().warn(&quot;src/main/javahelp/ deprecated; use @HelpSetRegistration instead&quot;);</span>
+<span class="nc" id="L354">            File javahelpTarget = new File(buildDir, &quot;javahelp&quot;);</span>
+<span class="nc" id="L355">            String javahelpbase = moduleJarName.replace('-', File.separatorChar) + File.separator + &quot;docs&quot;;</span>
+<span class="nc" id="L356">            String javahelpSearch = &quot;JavaHelpSearch&quot;;</span>
+<span class="nc" id="L357">            File b = new File(javahelpTarget, javahelpbase);</span>
+<span class="nc" id="L358">            File p = new File(b, javahelpSearch);</span>
+<span class="nc" id="L359">            p.mkdirs();</span>
+<span class="nc" id="L360">            Copy cp = (Copy) antProject.createTask(&quot;copy&quot;);</span>
+<span class="nc" id="L361">            cp.setTodir(javahelpTarget);</span>
+<span class="nc" id="L362">            FileSet set = new FileSet();</span>
+<span class="nc" id="L363">            set.setDir(nbmJavahelpSource);</span>
+<span class="nc" id="L364">            cp.addFileset(set);</span>
+<span class="nc" id="L365">            cp.execute();</span>
+<span class="nc" id="L366">            getLog().info(&quot;Generating JavaHelp Index...&quot;);</span>
+
+<span class="nc" id="L368">            JHIndexer jhTask = (JHIndexer) antProject.createTask(&quot;jhindexer&quot;);</span>
+<span class="nc" id="L369">            jhTask.setBasedir(b);</span>
+<span class="nc" id="L370">            jhTask.setDb(p);</span>
+<span class="nc" id="L371">            jhTask.setIncludes(&quot;**/*.html&quot;);</span>
+<span class="nc" id="L372">            jhTask.setExcludes(javahelpSearch);</span>
+<span class="nc" id="L373">            Path path = new Path(antProject);</span>
+<span class="nc" id="L374">            jhTask.setClassPath(path);</span>
+<span class="nc" id="L375">            clearStaticFieldsInJavaHelpIndexer();</span>
+            try {
+<span class="nc" id="L377">                jhTask.execute();</span>
+<span class="nc" id="L378">            } catch (BuildException e) {</span>
+<span class="nc" id="L379">                getLog().error(&quot;Cannot generate JavaHelp index.&quot;);</span>
+<span class="nc" id="L380">                throw new MojoExecutionException(e.getMessage(), e);</span>
+<span class="nc" id="L381">            }</span>
+<span class="nc" id="L382">            File helpJarLocation = new File(clusterDir, &quot;modules/docs&quot;);</span>
+<span class="nc" id="L383">            helpJarLocation.mkdirs();</span>
+<span class="nc" id="L384">            Jar jar = (Jar) antProject.createTask(&quot;jar&quot;);</span>
+<span class="nc" id="L385">            jar.setDestFile(new File(helpJarLocation, moduleJarName + &quot;.jar&quot;));</span>
+<span class="nc" id="L386">            set = new FileSet();</span>
+<span class="nc" id="L387">            set.setDir(javahelpTarget);</span>
+<span class="nc" id="L388">            jar.addFileset(set);</span>
+<span class="nc" id="L389">            jar.execute();</span>
+        }
+
+<span class="fc" id="L392">        File configDir = new File(clusterDir, &quot;config&quot; + File.separator + &quot;Modules&quot;);</span>
+<span class="fc" id="L393">        configDir.mkdirs();</span>
+<span class="fc" id="L394">        CreateModuleXML moduleXmlTask = (CreateModuleXML) antProject.createTask(&quot;createmodulexml&quot;);</span>
+<span class="fc" id="L395">        moduleXmlTask.setXmldir(configDir);</span>
+<span class="fc" id="L396">        FileSet fs = new FileSet();</span>
+<span class="fc" id="L397">        fs.setDir(clusterDir);</span>
+<span class="fc" id="L398">        fs.setIncludes(&quot;modules&quot; + File.separator + moduleJarName + &quot;.jar&quot;);</span>
+<span class="pc bpc" id="L399" title="1 of 2 branches missed.">        if (autoload) {</span>
+<span class="nc" id="L400">            moduleXmlTask.addAutoload(fs);</span>
+<span class="pc bpc" id="L401" title="1 of 2 branches missed.">        } else if (eager) {</span>
+<span class="nc" id="L402">            moduleXmlTask.addEager(fs);</span>
+<span class="pc bpc" id="L403" title="1 of 2 branches missed.">        } else if (disabled) {</span>
+<span class="nc" id="L404">            moduleXmlTask.addDisabled(fs);</span>
+        } else {
+<span class="fc" id="L406">            moduleXmlTask.addEnabled(fs);</span>
+        }
+        try {
+<span class="fc" id="L409">            moduleXmlTask.execute();</span>
+<span class="nc" id="L410">        } catch (BuildException e) {</span>
+<span class="nc" id="L411">            getLog().error(&quot;Cannot generate config file.&quot;);</span>
+<span class="nc" id="L412">            throw new MojoExecutionException(e.getMessage(), e);</span>
+<span class="fc" id="L413">        }</span>
+<span class="fc" id="L414">        MakeListOfNBM makeTask = (MakeListOfNBM) antProject.createTask(&quot;genlist&quot;);</span>
+<span class="fc" id="L415">        antProject.setNewProperty(&quot;module.name&quot;, finalName);</span>
+<span class="fc" id="L416">        antProject.setProperty(&quot;cluster.dir&quot;, cluster);</span>
+<span class="fc" id="L417">        FileSet set = makeTask.createFileSet();</span>
+<span class="fc" id="L418">        set.setDir(clusterDir);</span>
+<span class="fc" id="L419">        PatternSet pattern = set.createPatternSet();</span>
+<span class="fc" id="L420">        pattern.setIncludes(&quot;**&quot;);</span>
+<span class="fc" id="L421">        makeTask.setModule(&quot;modules&quot; + File.separator + moduleJarName + &quot;.jar&quot;);</span>
+<span class="fc" id="L422">        makeTask.setOutputfiledir(clusterDir);</span>
+        try {
+<span class="fc" id="L424">            makeTask.execute();</span>
+<span class="nc" id="L425">        } catch (BuildException e) {</span>
+<span class="nc" id="L426">            getLog().error(&quot;Cannot Generate nbm list&quot;);</span>
+<span class="nc" id="L427">            throw new MojoExecutionException(e.getMessage(), e);</span>
+<span class="fc" id="L428">        }</span>
+
+<span class="fc" id="L430">    }</span>
+
+    private void copyDeprecatedNbmResources() throws BuildException, MojoExecutionException {
+        // copy additional resources..
+<span class="fc" id="L434">        List&lt;NbmResource&gt; ress = module.getNbmResources();</span>
+<span class="pc bpc" id="L435" title="1 of 2 branches missed.">        if (ress.size() &gt; 0) {</span>
+<span class="nc" id="L436">            getLog().warn(&quot;NBM resources defined in module descriptor are deprecated. &quot;</span>
+                    + &quot;Please configure NBM resources in plugin configuration.&quot;);
+<span class="nc" id="L438">            Copy cp = (Copy) antProject.createTask(&quot;copy&quot;);</span>
+<span class="nc" id="L439">            cp.setTodir(clusterDir);</span>
+<span class="nc" id="L440">            HashMap&lt;File, Collection&lt;FileSet&gt;&gt; customPaths = new HashMap&lt;&gt;();</span>
+<span class="nc" id="L441">            boolean hasStandard = false;</span>
+<span class="nc bnc" id="L442" title="All 2 branches missed.">            for (NbmResource res : ress) {</span>
+<span class="nc bnc" id="L443" title="All 2 branches missed.">                if (res.getBaseDirectory() != null) {</span>
+<span class="nc" id="L444">                    File base = new File(project.getBasedir(), res.getBaseDirectory());</span>
+<span class="nc" id="L445">                    FileSet set = new FileSet();</span>
+<span class="nc" id="L446">                    set.setDir(base);</span>
+<span class="nc bnc" id="L447" title="All 2 branches missed.">                    for (String inc : res.getIncludes()) {</span>
+<span class="nc" id="L448">                        set.createInclude().setName(inc);</span>
+<span class="nc" id="L449">                    }</span>
+<span class="nc bnc" id="L450" title="All 2 branches missed.">                    for (String exc : res.getExcludes()) {</span>
+<span class="nc" id="L451">                        set.createExclude().setName(exc);</span>
+<span class="nc" id="L452">                    }</span>
+
+<span class="nc bnc" id="L454" title="All 2 branches missed.">                    if (res.getRelativeClusterPath() != null) {</span>
+<span class="nc" id="L455">                        File path = new File(clusterDir, res.getRelativeClusterPath());</span>
+<span class="nc" id="L456">                        Collection&lt;FileSet&gt; col = customPaths.get(path);</span>
+<span class="nc bnc" id="L457" title="All 2 branches missed.">                        if (col == null) {</span>
+<span class="nc" id="L458">                            col = new ArrayList&lt;&gt;();</span>
+<span class="nc" id="L459">                            customPaths.put(path, col);</span>
+                        }
+<span class="nc" id="L461">                        col.add(set);</span>
+<span class="nc" id="L462">                    } else {</span>
+<span class="nc" id="L463">                        cp.addFileset(set);</span>
+<span class="nc" id="L464">                        hasStandard = true;</span>
+                    }
+                }
+<span class="nc" id="L467">            }</span>
+            try {
+<span class="nc bnc" id="L469" title="All 2 branches missed.">                if (hasStandard) {</span>
+<span class="nc" id="L470">                    cp.execute();</span>
+                }
+<span class="nc bnc" id="L472" title="All 2 branches missed.">                if (customPaths.size() &gt; 0) {</span>
+<span class="nc bnc" id="L473" title="All 2 branches missed.">                    for (Map.Entry&lt;File, Collection&lt;FileSet&gt;&gt; ent : customPaths.entrySet()) {</span>
+<span class="nc" id="L474">                        cp = (Copy) antProject.createTask(&quot;copy&quot;);</span>
+<span class="nc" id="L475">                        cp.setTodir(ent.getKey());</span>
+<span class="nc bnc" id="L476" title="All 2 branches missed.">                        for (FileSet set : ent.getValue()) {</span>
+<span class="nc" id="L477">                            cp.addFileset(set);</span>
+<span class="nc" id="L478">                        }</span>
+<span class="nc" id="L479">                        cp.execute();</span>
+<span class="nc" id="L480">                    }</span>
+                }
+<span class="nc" id="L482">            } catch (BuildException e) {</span>
+<span class="nc" id="L483">                getLog().error(&quot;Cannot copy additional resources into the nbm file&quot;);</span>
+<span class="nc" id="L484">                throw new MojoExecutionException(e.getMessage(), e);</span>
+<span class="nc" id="L485">            }</span>
+        }
+<span class="fc" id="L487">    }</span>
+
+    // repeated invokation of the javahelp indexer (possibly via multiple classloaders)
+    // is causing trouble, residue from previous invokations seems to cause errors
+    // this is a nasty workaround for the problem.
+    // alternatively we could try invoking the indexer from a separate jvm i guess,
+    // ut that's more work.
+    private void clearStaticFieldsInJavaHelpIndexer() { // MNBMODULE-51 hack
+
+        try {
+<span class="nc" id="L497">            Class clazz = Class.forName(&quot;com.sun.java.help.search.Indexer&quot;);</span>
+<span class="nc" id="L498">            Field fld = clazz.getDeclaredField(&quot;kitRegistry&quot;);</span>
+<span class="nc" id="L499">            fld.setAccessible(true);</span>
+<span class="nc" id="L500">            Hashtable hash = (Hashtable) fld.get(null);</span>
+<span class="nc" id="L501">            hash.clear();</span>
+
+<span class="nc" id="L503">            clazz = Class.forName(&quot;com.sun.java.help.search.HTMLIndexerKit&quot;);</span>
+<span class="nc" id="L504">            fld = clazz.getDeclaredField(&quot;defaultParser&quot;);</span>
+<span class="nc" id="L505">            fld.setAccessible(true);</span>
+<span class="nc" id="L506">            fld.set(null, null);</span>
+
+<span class="nc" id="L508">            fld = clazz.getDeclaredField(&quot;defaultCallback&quot;);</span>
+<span class="nc" id="L509">            fld.setAccessible(true);</span>
+<span class="nc" id="L510">            fld.set(null, null);</span>
+
+<span class="nc" id="L512">        } catch (IllegalArgumentException | IllegalAccessException | NoSuchFieldException</span>
+                | SecurityException | ClassNotFoundException ex) {
+<span class="nc" id="L514">            Logger.getLogger(CreateNetBeansFileStructure.class.getName()).log(Level.SEVERE, null, ex);</span>
+<span class="nc" id="L515">        }</span>
+<span class="nc" id="L516">    }</span>
+
+    private void copyNbmResources() throws MojoExecutionException {
+        try {
+<span class="nc bnc" id="L520" title="All 4 branches missed.">            if (StringUtils.isEmpty(encoding) &amp;&amp; isFilteringEnabled(nbmResources)) {</span>
+<span class="nc" id="L521">                getLog().warn(&quot;File encoding has not been set, using platform encoding &quot; + ReaderFactory.FILE_ENCODING</span>
+                        + &quot;, i.e. build is platform dependent!&quot;);
+            }
+<span class="nc" id="L524">            MavenResourcesExecution mavenResourcesExecution</span>
+<span class="nc" id="L525">                    = new MavenResourcesExecution(Arrays.asList(nbmResources), clusterDir, project, encoding,</span>
+<span class="nc" id="L526">                            Collections.emptyList(), Collections.emptyList(), session);</span>
+<span class="nc" id="L527">            mavenResourcesExecution.setEscapeWindowsPaths(true);</span>
+<span class="nc" id="L528">            mavenResourcesFiltering.filterResources(mavenResourcesExecution);</span>
+<span class="nc" id="L529">        } catch (MavenFilteringException ex) {</span>
+<span class="nc" id="L530">            throw new MojoExecutionException(ex.getMessage(), ex);</span>
+<span class="nc" id="L531">        }</span>
+<span class="nc" id="L532">    }</span>
+
+    /**
+     * Determines whether filtering has been enabled for any resource.
+     *
+     * @param resources The set of resources to check for filtering.
+     * @return &lt;code&gt;true&lt;/code&gt; if at least one resource uses filtering,
+     * &lt;code&gt;false&lt;/code&gt; otherwise.
+     */
+    private boolean isFilteringEnabled(Resource[] resources) {
+<span class="nc bnc" id="L542" title="All 2 branches missed.">        for (Resource resource : resources) {</span>
+<span class="nc bnc" id="L543" title="All 2 branches missed.">            if (resource.isFiltering()) {</span>
+<span class="nc" id="L544">                return true;</span>
+            }
+        }
+<span class="nc" id="L547">        return false;</span>
+    }
+
+    static void writeExternal(Artifacts artifacts, PrintWriter w, Artifact artifact) throws IOException {
+<span class="fc" id="L551">        w.write(&quot;CRC:&quot;);</span>
+<span class="fc" id="L552">        File file = artifact.getFile();</span>
+<span class="fc" id="L553">        w.write(Long.toString(CreateClusterAppMojo.crcForFile(file).getValue()));</span>
+<span class="fc" id="L554">        w.write(&quot;\nSIZE:&quot;);</span>
+<span class="fc" id="L555">        w.write(Long.toString(file.length()));</span>
+<span class="fc" id="L556">        w.write(&quot;\nURL:m2:/&quot;);</span>
+<span class="fc" id="L557">        w.write(artifact.getGroupId());</span>
+<span class="fc" id="L558">        w.write(':');</span>
+<span class="fc" id="L559">        w.write(artifact.getArtifactId());</span>
+<span class="fc" id="L560">        w.write(':');</span>
+<span class="fc" id="L561">        w.write(artifact.getVersion());</span>
+<span class="fc" id="L562">        w.write(':');</span>
+<span class="fc" id="L563">        w.write(artifacts.getArtifactType(artifact).getId());</span>
+<span class="pc bpc" id="L564" title="2 of 4 branches missed.">        if (artifact.getClassifier() != null &amp;&amp; !artifact.getClassifier().trim().isEmpty()) {</span>
+<span class="nc" id="L565">            w.write(':');</span>
+<span class="nc" id="L566">            w.write(artifact.getClassifier());</span>
+        }
+<span class="fc" id="L568">        w.write(&quot;\nURL:&quot;);</span>
+        // artifact.repository is null, so cannot use its url, and anyway might be a mirror
+<span class="fc" id="L570">        w.</span>
+<span class="fc" id="L571">                write( /* M3: RepositorySystem.DEFAULT_REMOTE_REPO_URL + '/' */</span>
+                        &quot;http://repo.maven.apache.org/maven2/&quot;);
+<span class="fc" id="L573">        w.write(artifacts.pathOf(artifact));</span>
+<span class="fc" id="L574">        w.write('\n');</span>
+<span class="fc" id="L575">        w.flush();</span>
+<span class="fc" id="L576">    }</span>
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

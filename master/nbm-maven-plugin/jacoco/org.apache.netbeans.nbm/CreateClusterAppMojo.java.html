@@ -1,0 +1,1100 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CreateClusterAppMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">CreateClusterAppMojo.java</span></div><h1>CreateClusterAppMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileFilter;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.UnsupportedEncodingException;
+
+import java.net.URL;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.jar.JarOutputStream;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.zip.CRC32;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import javax.inject.Inject;
+
+import org.apache.maven.RepositoryUtils;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugin.logging.Log;
+import org.apache.maven.plugins.annotations.LifecyclePhase;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
+import org.apache.maven.project.MavenProject;
+import org.apache.maven.project.MavenProjectHelper;
+import org.apache.maven.project.ProjectDependenciesResolver;
+import org.apache.netbeans.nbm.handlers.NbmFileArtifactHandler;
+import org.apache.netbeans.nbm.utils.ExamineManifest;
+import org.apache.tools.ant.BuildException;
+import org.apache.tools.ant.Project;
+import org.apache.tools.ant.filters.StringInputStream;
+import org.apache.tools.ant.taskdefs.Chmod;
+import org.apache.tools.ant.types.FileSet;
+import org.codehaus.plexus.util.FileUtils;
+import org.codehaus.plexus.util.IOUtil;
+import org.codehaus.plexus.util.StringUtils;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.artifact.Artifact;
+import org.eclipse.aether.artifact.ArtifactType;
+import org.eclipse.aether.artifact.DefaultArtifact;
+import org.eclipse.aether.resolution.ArtifactRequest;
+import org.eclipse.aether.resolution.ArtifactResolutionException;
+import org.eclipse.aether.util.artifact.ArtifactIdUtils;
+import org.netbeans.nbbuild.MakeListOfNBM;
+
+/**
+ * Create the NetBeans module clusters/application for the 'nbm-application'
+ * packaging projects
+ *
+ * @author Milos Kleint
+ */
+@Mojo(name = &quot;cluster-app&quot;,
+        defaultPhase = LifecyclePhase.PACKAGE,
+        requiresProject = true,
+        threadSafe = true,
+        requiresDependencyResolution = ResolutionScope.RUNTIME)
+public final class CreateClusterAppMojo extends AbstractNbmMojo {
+
+    /**
+     * output directory where the the NetBeans application will be created.
+     */
+    @Parameter(defaultValue = &quot;${project.build.directory}&quot;, required = true)
+    private File outputDirectory;
+
+    /**
+     * The branding token for the application based on NetBeans platform.
+     */
+    @Parameter(property = &quot;netbeans.branding.token&quot;, required = true)
+    private String brandingToken;
+
+    /**
+     * Optional path to custom etc/${brandingToken}.conf file. If not defined, a
+     * default template will be used.
+     */
+    @Parameter(property = &quot;netbeans.conf.file&quot;)
+    private File etcConfFile;
+
+    /**
+     * Optional path to custom etc/${brandingToken}.clusters file. If not
+     * defined, a default one will be generated.
+     */
+    @Parameter(property = &quot;netbeans.clusters.file&quot;)
+    private File etcClustersFile;
+
+    /**
+     * Directory which contains the executables that will be copied to the final
+     * application's bin/ directory. Please note that the name of the
+     * executables shall generally match the brandingToken parameter. Otherwise
+     * the application can be wrongly branded.
+     */
+    @Parameter(property = &quot;netbeans.bin.directory&quot;)
+    private File binDirectory;
+
+    /**
+     * If the depending NBM file doesn't contain any application cluster
+     * information, use this value as default location for such module NBMs.
+     *
+     * @since 3.2
+     */
+    @Parameter(defaultValue = &quot;extra&quot;)
+    private String defaultCluster;
+
+    /**
+     * attempts to verify the integrity of module artifacts making sure that all
+     * dependencies are included and that all required tokens are provided
+     *
+     * @since 3.10
+     */
+    @Parameter(defaultValue = &quot;true&quot;, property = &quot;netbeans.verify.integrity&quot;)
+    private boolean verifyIntegrity;
+
+    /**
+     * @since 4.12
+     */
+    @Parameter(defaultValue = &quot;org.netbeans&quot;, property = &quot;groupIdPrefix&quot;)
+    private String groupIdPrefix;
+
+<span class="fc" id="L162">    private final Collection&lt;String&gt; defaultPlatformTokens = Arrays.asList(new String[]{</span>
+        &quot;org.openide.modules.os.Windows&quot;,
+        &quot;org.openide.modules.os.Unix&quot;,
+        &quot;org.openide.modules.os.MacOSX&quot;,
+        &quot;org.openide.modules.os.OS2&quot;,
+        &quot;org.openide.modules.os.PlainUnix&quot;,
+        &quot;org.openide.modules.os.Linux&quot;,
+        &quot;org.openide.modules.os.Solaris&quot;,
+        &quot;org.openide.modules.ModuleFormat1&quot;,
+        &quot;org.openide.modules.ModuleFormat2&quot;,
+        &quot;org.openide.modules.jre.JavaFX&quot; //MNBMODULE-234
+    });
+
+    @Inject
+    public CreateClusterAppMojo(RepositorySystem repositorySystem, MavenProjectHelper mavenProjectHelper, ProjectDependenciesResolver projectDependenciesResolver, Artifacts artifacts) {
+<span class="fc" id="L177">        super(repositorySystem, mavenProjectHelper, projectDependenciesResolver, artifacts);</span>
+<span class="fc" id="L178">    }</span>
+
+    @Override
+    public void execute() throws MojoExecutionException, MojoFailureException {
+
+<span class="fc" id="L183">        File nbmBuildDirFile = new File(outputDirectory, brandingToken);</span>
+<span class="fc bfc" id="L184" title="All 2 branches covered.">        if (!nbmBuildDirFile.exists()) {</span>
+<span class="fc" id="L185">            nbmBuildDirFile.mkdirs();</span>
+        }
+
+<span class="fc bfc" id="L188" title="All 2 branches covered.">        if (&quot;nbm-application&quot;.equals(project.getPackaging())) {</span>
+<span class="fc" id="L189">            Project antProject = registerNbmAntTasks();</span>
+
+<span class="fc" id="L191">            Set&lt;String&gt; wrappedBundleCNBs = new HashSet&lt;&gt;(100);</span>
+<span class="fc" id="L192">            Map&lt;String, Set&lt;String&gt;&gt; clusterDependencies = new HashMap&lt;&gt;();</span>
+<span class="fc" id="L193">            Map&lt;String, Set&lt;String&gt;&gt; clusterModules = new HashMap&lt;&gt;();</span>
+
+            //verify integrity
+<span class="fc" id="L196">            Set&lt;String&gt; modulesCNBs = new HashSet&lt;&gt;(SET_INITIAL_SIZE);</span>
+<span class="fc" id="L197">            Set&lt;String&gt; dependencyCNBs = new HashSet&lt;&gt;(SET_INITIAL_SIZE);</span>
+<span class="fc" id="L198">            Map&lt;String, Set&lt;String&gt;&gt; dependencyCNBBacktraces = new HashMap&lt;&gt;(MAP_INITIALSIZE);</span>
+<span class="fc" id="L199">            Set&lt;String&gt; requireTokens = new HashSet&lt;&gt;(MAP_INITIALSIZE);</span>
+<span class="fc" id="L200">            Map&lt;String, Set&lt;String&gt;&gt; requireTokensBacktraces = new HashMap&lt;&gt;(MAP_INITIALSIZE);</span>
+<span class="fc" id="L201">            Set&lt;String&gt; provideTokens = new HashSet&lt;&gt;(MAP_INITIALSIZE);</span>
+<span class="fc" id="L202">            Set&lt;String&gt; osgiImports = new HashSet&lt;&gt;(MAP_INITIALSIZE);</span>
+<span class="fc" id="L203">            Map&lt;String, Set&lt;String&gt;&gt; osgiImportsBacktraces = new HashMap&lt;&gt;(MAP_INITIALSIZE);</span>
+<span class="fc" id="L204">            Set&lt;String&gt; osgiExports = new HashSet&lt;&gt;(MAP_INITIALSIZE);</span>
+            //a way to deal with nb module declaring xxx.** (subpackages) declaration that is consumed by osgi imports
+<span class="fc" id="L206">            Set&lt;String&gt; osgiExportsSubs = new HashSet&lt;&gt;(MAP_INITIALSIZE);</span>
+
+<span class="fc" id="L208">            List&lt;BundleTuple&gt; bundles = new ArrayList&lt;&gt;();</span>
+
+<span class="fc" id="L210">            Collection&lt;Artifact&gt; artifacts = RepositoryUtils.toArtifacts(project.getArtifacts());</span>
+<span class="fc bfc" id="L211" title="All 2 branches covered.">            for (Artifact art : artifacts) {</span>
+<span class="nc" id="L212">                ArtifactResult res = turnJarToNbmFile(art, project);</span>
+<span class="nc bnc" id="L213" title="All 2 branches missed.">                if (res.hasConvertedArtifact()) {</span>
+<span class="nc" id="L214">                    art = res.getConvertedArtifact();</span>
+                }
+
+<span class="nc bnc" id="L217" title="All 2 branches missed.">                if (super.artifacts.getArtifactType(art).getId().equals(&quot;nbm-file&quot;)) {</span>
+                    try {
+<span class="nc" id="L219">                        try (JarFile jf = new JarFile(art.getFile())) {</span>
+<span class="nc" id="L220">                            String clusterName = findCluster(jf);</span>
+<span class="nc" id="L221">                            ClusterTuple cluster = processCluster(clusterName, nbmBuildDirFile, art);</span>
+
+<span class="nc" id="L223">                            getLog().debug(&quot;Copying &quot; + ArtifactIdUtils.toId(art) + &quot; to cluster &quot; + clusterName);</span>
+<span class="nc" id="L224">                            Enumeration&lt;JarEntry&gt; enu = jf.entries();</span>
+
+                            // we need to trigger this ant task to generate the update_tracking file.
+<span class="nc" id="L227">                            MakeListOfNBM makeTask = (MakeListOfNBM) antProject.createTask(&quot;genlist&quot;);</span>
+<span class="nc" id="L228">                            antProject.setNewProperty(&quot;module.name&quot;, art.getFile().getName()); // TODO</span>
+<span class="nc" id="L229">                            antProject.setProperty(&quot;cluster.dir&quot;, clusterName);</span>
+<span class="nc" id="L230">                            FileSet set = makeTask.createFileSet();</span>
+<span class="nc" id="L231">                            set.setDir(cluster.location);</span>
+<span class="nc" id="L232">                            makeTask.setOutputfiledir(cluster.location);</span>
+<span class="nc" id="L233">                            String[] executables = null;</span>
+<span class="nc" id="L234">                            File classpathRoot = null;</span>
+<span class="nc" id="L235">                            String classPath = null;</span>
+<span class="nc bnc" id="L236" title="All 2 branches missed.">                            while (enu.hasMoreElements()) {</span>
+<span class="nc" id="L237">                                JarEntry ent = enu.nextElement();</span>
+<span class="nc" id="L238">                                String name = ent.getName();</span>
+                                //MNBMODULE-176
+<span class="nc bnc" id="L240" title="All 2 branches missed.">                                if (name.equals(&quot;Info/executables.list&quot;)) {</span>
+<span class="nc bnc" id="L241" title="All 2 branches missed.">                                    if (cluster.newer) {</span>
+<span class="nc" id="L242">                                        InputStream is = jf.getInputStream(ent);</span>
+<span class="nc" id="L243">                                        executables = StringUtils.split(IOUtil.toString(is, &quot;UTF-8&quot;), &quot;\n&quot;);</span>
+<span class="nc" id="L244">                                    }</span>
+<span class="nc bnc" id="L245" title="All 2 branches missed.">                                } else if (name.startsWith(&quot;netbeans/&quot;)) { // ignore everything else.</span>
+<span class="nc" id="L246">                                    String path = clusterName + name.substring(&quot;netbeans&quot;.length());</span>
+<span class="nc" id="L247">                                    boolean ispack200 = path.endsWith(&quot;.jar.pack.gz&quot;);</span>
+<span class="nc bnc" id="L248" title="All 2 branches missed.">                                    if (ispack200) {</span>
+<span class="nc" id="L249">                                        path = path.replace(&quot;.jar.pack.gz&quot;, &quot;.jar&quot;);</span>
+                                    }
+<span class="nc" id="L251">                                    File fl = new File(nbmBuildDirFile, path.replace(&quot;/&quot;, File.separator));</span>
+<span class="nc" id="L252">                                    String part = name.substring(&quot;netbeans/&quot;.length());</span>
+<span class="nc bnc" id="L253" title="All 2 branches missed.">                                    if (ispack200) {</span>
+<span class="nc" id="L254">                                        part = part.replace(&quot;.jar.pack.gz&quot;, &quot;.jar&quot;);</span>
+                                    }
+<span class="nc bnc" id="L256" title="All 2 branches missed.">                                    if (cluster.newer) {</span>
+<span class="nc bnc" id="L257" title="All 2 branches missed.">                                        if (ent.isDirectory()) {</span>
+<span class="nc" id="L258">                                            fl.mkdirs();</span>
+<span class="nc bnc" id="L259" title="All 2 branches missed.">                                        } else if (path.endsWith(&quot;.external&quot;)) // MNBMODULE-138</span>
+                                        {
+<span class="nc" id="L261">                                            try (InputStream is = jf.getInputStream(ent)) {</span>
+<span class="nc" id="L262">                                                externalDownload(new File(fl.getParentFile(),</span>
+<span class="nc" id="L263">                                                        fl.getName().replaceFirst(&quot;[.]external$&quot;, &quot;&quot;)), is);</span>
+                                            }
+                                            //MNBMODULE-192
+<span class="nc" id="L266">                                            set.appendIncludes(new String[]{</span>
+<span class="nc" id="L267">                                                name.substring(&quot;netbeans/&quot;.length(), name.length() - &quot;.external&quot;.length())</span>
+                                            });
+                                        } else {
+<span class="nc" id="L270">                                            set.appendIncludes(new String[]{</span>
+                                                part
+                                            });
+
+<span class="nc" id="L274">                                            fl.getParentFile().mkdirs();</span>
+<span class="nc" id="L275">                                            fl.createNewFile();</span>
+<span class="nc" id="L276">                                            try (BufferedOutputStream outstream = new BufferedOutputStream(new FileOutputStream(fl))) {</span>
+<span class="nc" id="L277">                                                InputStream instream = jf.getInputStream(ent);</span>
+<span class="nc bnc" id="L278" title="All 2 branches missed.">                                                if (ispack200) {</span>
+<span class="nc" id="L279">                                                    throw new BuildException(&quot;nbm-maven-plugin use jdk 21 built harness and cannot  &quot;</span>
+                                                            + &quot;read of NBM created with pack200&quot;);
+                                                } else {
+<span class="nc" id="L282">                                                    IOUtil.copy(instream, outstream);</span>
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // TODO examine netbeans/config/Modules to see if the module is autoload/eager
+                                    // in verifyIntegrity these could be handled more gracefully than regular modules.
+                                    // eager is simpler, does not need to have module dependencies satisfied.
+                                    // autoload needs checking if any of the other modules declares a dependency on it.
+                                    // if not, also safe to ignore?
+                                    // now figure which one of the jars is the module jar..
+<span class="nc bnc" id="L294" title="All 2 branches missed.">                                    if (part.matches(&quot;(modules|core|lib)/[^/]+[.]jar&quot;)) {</span>
+<span class="nc" id="L295">                                        ExamineManifest ex = new ExamineManifest(getLog());</span>
+<span class="nc" id="L296">                                        ex.setJarFile(fl);</span>
+<span class="nc" id="L297">                                        ex.setPopulateDependencies(true);</span>
+<span class="nc" id="L298">                                        ex.checkFile();</span>
+<span class="nc bnc" id="L299" title="All 2 branches missed.">                                        if (ex.isNetBeansModule()) {</span>
+<span class="nc" id="L300">                                            makeTask.setModule(part);</span>
+<span class="nc" id="L301">                                            addToMap(clusterDependencies, clusterName, ex.getDependencyTokens());</span>
+<span class="nc" id="L302">                                            addToMap(clusterModules, clusterName, Collections.singletonList(ex.</span>
+<span class="nc" id="L303">                                                    getModule()));</span>
+<span class="nc bnc" id="L304" title="All 2 branches missed.">                                            if (ex.getClasspath().length() &gt; 0) { //MNBMODULE-220</span>
+                                                try {
+<span class="nc" id="L306">                                                    classPath = URLDecoder.decode(ex.getClasspath(), &quot;UTF-8&quot;);</span>
+<span class="nc" id="L307">                                                } catch (UnsupportedEncodingException exception) {</span>
+<span class="nc" id="L308">                                                    throw new IllegalStateException(exception);</span>
+<span class="nc" id="L309">                                                }</span>
+<span class="nc" id="L310">                                                classpathRoot = fl.getParentFile();</span>
+                                            }
+                                        }
+<span class="nc bnc" id="L313" title="All 2 branches missed.">                                        if (verifyIntegrity) {</span>
+<span class="nc" id="L314">                                            dependencyCNBs.addAll(ex.getDependencyTokens());</span>
+<span class="nc" id="L315">                                            modulesCNBs.add(ex.getModule());</span>
+<span class="nc bnc" id="L316" title="All 2 branches missed.">                                            for (String d : ex.getDependencyTokens()) {</span>
+<span class="nc" id="L317">                                                addToMap(dependencyCNBBacktraces, d, Collections.singletonList(ex.</span>
+<span class="nc" id="L318">                                                        getModule()));</span>
+<span class="nc" id="L319">                                            }</span>
+<span class="nc bnc" id="L320" title="All 2 branches missed.">                                            if (ex.isNetBeansModule()) {</span>
+<span class="nc" id="L321">                                                requireTokens.addAll(ex.getNetBeansRequiresTokens());</span>
+<span class="nc bnc" id="L322" title="All 2 branches missed.">                                                for (String r : ex.getNetBeansRequiresTokens()) {</span>
+<span class="nc" id="L323">                                                    addToMap(requireTokensBacktraces, r, Collections.singletonList(ex.</span>
+<span class="nc" id="L324">                                                            getModule()));</span>
+<span class="nc" id="L325">                                                }</span>
+<span class="nc" id="L326">                                                provideTokens.addAll(ex.getNetBeansProvidesTokens());</span>
+<span class="nc bnc" id="L327" title="All 2 branches missed.">                                                for (String pack : ex.getPackages()) {</span>
+<span class="nc bnc" id="L328" title="All 2 branches missed.">                                                    if (pack.endsWith(&quot;.**&quot;)) {</span>
+                                                        //what to do with subpackages?
+<span class="nc" id="L330">                                                        pack = pack.substring(0, pack.length() - &quot;.**&quot;.length());</span>
+<span class="nc" id="L331">                                                        osgiExportsSubs.add(pack);</span>
+<span class="nc bnc" id="L332" title="All 2 branches missed.">                                                    } else if (pack.endsWith(&quot;.*&quot;)) {</span>
+<span class="nc" id="L333">                                                        pack = pack.substring(0, pack.length() - &quot;.*&quot;.length());</span>
+<span class="nc" id="L334">                                                        osgiExports.add(pack);</span>
+                                                    }
+<span class="nc" id="L336">                                                }</span>
+
+                                            }
+                                        }
+                                    }
+                                }
+<span class="nc" id="L342">                            }</span>
+<span class="nc bnc" id="L343" title="All 2 branches missed.">                            if (classPath != null) { // MNBMODULE-220 collect wrappedbundleCNBs, later useful in assignClustersToBundles(),</span>
+                                // these get removed from list of bundles.
+<span class="nc" id="L345">                                String[] paths = StringUtils.split(classPath, &quot; &quot;);</span>
+<span class="nc bnc" id="L346" title="All 2 branches missed.">                                for (String path : paths) {</span>
+<span class="nc" id="L347">                                    path = path.trim();</span>
+<span class="nc" id="L348">                                    File classpathFile = new File(classpathRoot, path);</span>
+<span class="nc bnc" id="L349" title="All 2 branches missed.">                                    if (path.equals(&quot;${java.home}/lib/ext/jfxrt.jar&quot;)) { //MNBMODULE-228</span>
+<span class="nc" id="L350">                                        String jhm = System.getProperty(&quot;java.home&quot;);</span>
+<span class="nc" id="L351">                                        classpathFile = new File(new File(new File(new File(jhm), &quot;lib&quot;), &quot;ext&quot;),</span>
+                                                &quot;jfxrt.jar&quot;);
+<span class="nc bnc" id="L353" title="All 2 branches missed.">                                        if (!classpathFile.exists()) {</span>
+<span class="nc" id="L354">                                            File jdk7 = new File(new File(new File(jhm), &quot;lib&quot;), &quot;jfxrt.jar&quot;);</span>
+<span class="nc bnc" id="L355" title="All 2 branches missed.">                                            if (jdk7.exists()) {</span>
+<span class="nc" id="L356">                                                classpathFile = jdk7;</span>
+                                            }
+                                        }
+                                    }
+<span class="nc bnc" id="L360" title="All 2 branches missed.">                                    if (!classpathFile.isFile()) {</span>
+<span class="nc" id="L361">                                        getLog().warn(&quot;Could not resolve Class-Path item in &quot; + ArtifactIdUtils.toId(art)</span>
+                                                + &quot;, path is:&quot; + path + &quot;, skipping&quot;);
+<span class="nc" id="L363">                                        continue; //try to guard against future failures</span>
+                                    }
+<span class="nc" id="L365">                                    ExamineManifest ex = new ExamineManifest(getLog());</span>
+<span class="nc" id="L366">                                    ex.setJarFile(classpathFile);</span>
+                                    //ex.setPopulateDependencies( true );
+<span class="nc" id="L368">                                    ex.checkFile();</span>
+<span class="nc bnc" id="L369" title="All 2 branches missed.">                                    if (ex.isOsgiBundle()) {</span>
+<span class="nc bnc" id="L370" title="All 2 branches missed.">                                        if (ArtifactIdUtils.toId(art).contains(groupIdPrefix</span>
+                                                + &quot;.modules:org-netbeans-modules-maven-embedder&quot;)) {
+                                            // in this case we dont want module-maven-embedder to be considered as
+                                            // wrapper for his libs guava is provided but ide have it also
+                                        } else {
+<span class="nc" id="L375">                                            getLog().debug(ex.getModule() + &quot; added by &quot; + ArtifactIdUtils.toId(art) + &quot; located in: &quot; + classpathFile);</span>
+<span class="nc" id="L376">                                            wrappedBundleCNBs.add(ex.getModule());</span>
+                                        }
+                                    }
+                                }
+                            }
+<span class="nc bnc" id="L381" title="All 2 branches missed.">                            if (cluster.newer) {</span>
+                                try {
+<span class="nc" id="L383">                                    makeTask.execute();</span>
+<span class="nc" id="L384">                                } catch (BuildException e) {</span>
+<span class="nc" id="L385">                                    getLog().error(&quot;Cannot Generate update_tracking XML file from &quot; + art.getFile());</span>
+<span class="nc" id="L386">                                    throw new MojoExecutionException(e.getMessage(), e);</span>
+<span class="nc" id="L387">                                }</span>
+
+<span class="nc bnc" id="L389" title="All 2 branches missed.">                                if (executables != null) {</span>
+                                    //MNBMODULE-176
+<span class="nc bnc" id="L391" title="All 2 branches missed.">                                    for (String exec : executables) {</span>
+<span class="nc" id="L392">                                        exec = exec.replace(&quot;/&quot;, File.separator);</span>
+<span class="nc" id="L393">                                        File execFile = new File(cluster.location, exec);</span>
+<span class="nc bnc" id="L394" title="All 2 branches missed.">                                        if (execFile.exists()) {</span>
+<span class="nc" id="L395">                                            execFile.setExecutable(true, false);</span>
+                                        }
+                                    }
+                                }
+                            }
+
+                        }
+<span class="nc" id="L402">                    } catch (IOException ex) {</span>
+<span class="nc" id="L403">                        getLog().error(art.getFile().getAbsolutePath(), ex);</span>
+<span class="nc" id="L404">                    }</span>
+                }
+<span class="nc bnc" id="L406" title="All 2 branches missed.">                if (res.isOSGiBundle()) {</span>
+<span class="nc" id="L407">                    ExamineManifest ex = res.getExaminedManifest();</span>
+<span class="nc" id="L408">                    bundles.add(new BundleTuple(art, ex));</span>
+<span class="nc bnc" id="L409" title="All 2 branches missed.">                    if (verifyIntegrity) {</span>
+<span class="nc" id="L410">                        dependencyCNBs.addAll(ex.getDependencyTokens());</span>
+<span class="nc bnc" id="L411" title="All 2 branches missed.">                        for (String d : ex.getDependencyTokens()) {</span>
+<span class="nc" id="L412">                            addToMap(dependencyCNBBacktraces, d, Collections.singletonList(ex.getModule()));</span>
+<span class="nc" id="L413">                        }</span>
+<span class="nc" id="L414">                        modulesCNBs.add(ex.getModule());</span>
+<span class="nc" id="L415">                        osgiImports.addAll(ex.getOsgiImports());</span>
+<span class="nc bnc" id="L416" title="All 2 branches missed.">                        for (String d : ex.getOsgiImports()) {</span>
+<span class="nc" id="L417">                            addToMap(osgiImportsBacktraces, d, Collections.singletonList(ex.getModule()));</span>
+<span class="nc" id="L418">                        }</span>
+
+<span class="nc" id="L420">                        osgiExports.addAll(ex.getOsgiExports());</span>
+                    }
+                }
+<span class="nc" id="L423">            }</span>
+
+<span class="pc bpc" id="L425" title="1 of 2 branches missed.">            if (verifyIntegrity) {</span>
+<span class="pc bpc" id="L426" title="1 of 2 branches missed.">                if (getLog().isDebugEnabled()) {</span>
+<span class="nc" id="L427">                    getLog().debug(&quot;All found codenamebases:&quot; + Arrays.toString(modulesCNBs.toArray()));</span>
+<span class="nc" id="L428">                    getLog().debug(&quot;All found OSGI exports:&quot; + Arrays.toString(osgiExports.toArray()));</span>
+<span class="nc" id="L429">                    getLog().debug(&quot;All found provided tokens:&quot; + Arrays.toString(provideTokens.toArray()));</span>
+                }
+<span class="fc" id="L431">                dependencyCNBs.removeAll(modulesCNBs);</span>
+<span class="pc bpc" id="L432" title="1 of 2 branches missed.">                if (modulesCNBs.contains(&quot;org.netbeans.modules.netbinox&quot;)) {</span>
+<span class="nc" id="L433">                    dependencyCNBs.remove(&quot;org.eclipse.osgi&quot;); //this is special.</span>
+                }
+<span class="fc" id="L435">                osgiImports.removeAll(osgiExports);</span>
+<span class="fc" id="L436">                Iterator&lt;String&gt; it = osgiImports.iterator();</span>
+<span class="pc bpc" id="L437" title="1 of 2 branches missed.">                while (it.hasNext()) {</span>
+<span class="nc" id="L438">                    String s = it.next();</span>
+<span class="nc bnc" id="L439" title="All 2 branches missed.">                    if (s.startsWith(&quot;java.&quot;)</span>
+<span class="nc bnc" id="L440" title="All 2 branches missed.">                            || s.startsWith(&quot;javax.&quot;)</span>
+<span class="nc bnc" id="L441" title="All 2 branches missed.">                            || s.startsWith(&quot;sun.&quot;)</span>
+<span class="nc bnc" id="L442" title="All 2 branches missed.">                            || s.startsWith(&quot;org.xml.sax&quot;)</span>
+<span class="nc bnc" id="L443" title="All 2 branches missed.">                            || s.startsWith(&quot;org.w3c.dom&quot;)</span>
+<span class="nc bnc" id="L444" title="All 2 branches missed.">                            || s.startsWith(&quot;org.ietf.jgss&quot;)) {</span>
+<span class="nc" id="L445">                        it.remove();</span>
+<span class="nc" id="L446">                        continue;</span>
+                    }
+<span class="nc bnc" id="L448" title="All 2 branches missed.">                    for (String sub : osgiExportsSubs) {</span>
+<span class="nc bnc" id="L449" title="All 2 branches missed.">                        if (s.startsWith(sub)) {</span>
+<span class="nc" id="L450">                            it.remove();</span>
+<span class="nc" id="L451">                            break;</span>
+                        }
+<span class="nc" id="L453">                    }</span>
+<span class="nc" id="L454">                }</span>
+<span class="fc" id="L455">                requireTokens.removeAll(provideTokens);</span>
+<span class="fc" id="L456">                requireTokens.removeAll(defaultPlatformTokens);</span>
+<span class="pc bpc" id="L457" title="3 of 6 branches missed.">                if (!dependencyCNBs.isEmpty() || !osgiImports.isEmpty() || !requireTokens.isEmpty()) {</span>
+<span class="nc bnc" id="L458" title="All 2 branches missed.">                    if (!dependencyCNBs.isEmpty()) {</span>
+<span class="nc" id="L459">                        getLog().error(</span>
+                                &quot;Some included modules/bundles depend on these codenamebases but they are not included.&quot;
+                                + &quot; The application will fail starting up. The missing codenamebases are:&quot;);
+<span class="nc bnc" id="L462" title="All 2 branches missed.">                        for (String s : dependencyCNBs) {</span>
+<span class="nc" id="L463">                            Set&lt;String&gt; back = dependencyCNBBacktraces.get(s);</span>
+<span class="nc bnc" id="L464" title="All 2 branches missed.">                            getLog().error(&quot;   &quot; + s + (back != null ? &quot;          ref: &quot; + Arrays.toString(back.</span>
+<span class="nc" id="L465">                                    toArray()) : &quot;&quot;));</span>
+<span class="nc" id="L466">                        }</span>
+                    }
+<span class="nc bnc" id="L468" title="All 2 branches missed.">                    if (!osgiImports.isEmpty()) {</span>
+<span class="nc" id="L469">                        getLog().error(</span>
+                                &quot;Some OSGi imports are not satisfied by included bundles' exports. &quot;
+                                + &quot;The application will fail starting up. The missing imports are:&quot;);
+<span class="nc bnc" id="L472" title="All 2 branches missed.">                        for (String s : osgiImports) {</span>
+<span class="nc" id="L473">                            Set&lt;String&gt; back = osgiImportsBacktraces.get(s);</span>
+<span class="nc bnc" id="L474" title="All 2 branches missed.">                            getLog().error(&quot;   &quot; + s + (back != null ? &quot;          ref: &quot; + Arrays.toString(back.</span>
+<span class="nc" id="L475">                                    toArray()) : &quot;&quot;));</span>
+<span class="nc" id="L476">                        }</span>
+                    }
+<span class="nc bnc" id="L478" title="All 2 branches missed.">                    if (!requireTokens.isEmpty()) {</span>
+<span class="nc" id="L479">                        getLog().error(</span>
+                                &quot;Some tokens required by included modules are not provided by included modules. &quot;
+                                + &quot;The application will fail starting up. The missing tokens are:&quot;);
+<span class="nc bnc" id="L482" title="All 2 branches missed.">                        for (String s : requireTokens) {</span>
+<span class="nc" id="L483">                            Set&lt;String&gt; back = requireTokensBacktraces.get(s);</span>
+<span class="nc bnc" id="L484" title="All 2 branches missed.">                            getLog().error(&quot;   &quot; + s + (back != null ? &quot;          ref: &quot; + Arrays.toString(back.</span>
+<span class="nc" id="L485">                                    toArray()) : &quot;&quot;));</span>
+<span class="nc" id="L486">                        }</span>
+                    }
+<span class="nc" id="L488">                    throw new MojoFailureException(</span>
+                            &quot;See above for consistency validation check failures. &quot;
+                            + &quot; Either fix those by adding the relevant dependencies to the application or &quot;
+                            + &quot;disable the check by setting the verifyIntegrity parameter to false or by running with &quot;
+                            + &quot;-Dnetbeans.verify.integrity=false cmd line parameter.&quot;);
+                } else {
+<span class="fc" id="L494">                    getLog().info(&quot;Integrity verification passed.&quot;);</span>
+                }
+<span class="fc" id="L496">            } else {</span>
+<span class="nc" id="L497">                getLog().info(&quot;Integrity verification skipped.&quot;);</span>
+            }
+
+            //attempt to sort clusters based on the dependencies and cluster content.
+<span class="fc" id="L501">            Map&lt;String, Set&lt;String&gt;&gt; cluster2depClusters = computeClusterOrdering(clusterDependencies, clusterModules);</span>
+<span class="fc" id="L502">            clusterModules.clear();</span>
+
+            //now assign the cluster to bundles based on dependencies..
+<span class="fc" id="L505">            assignClustersToBundles(project, bundles, wrappedBundleCNBs, clusterDependencies, cluster2depClusters, getLog());</span>
+
+<span class="pc bpc" id="L507" title="1 of 2 branches missed.">            for (BundleTuple ent : bundles) {</span>
+<span class="nc" id="L508">                Artifact art = ent.artifact;</span>
+<span class="nc" id="L509">                final ExamineManifest ex = ent.manifest;</span>
+
+<span class="nc" id="L511">                String clstr = ent.cluster;</span>
+<span class="nc bnc" id="L512" title="All 2 branches missed.">                if (clstr == null) {</span>
+<span class="nc" id="L513">                    clstr = defaultCluster;</span>
+                }
+
+<span class="nc" id="L516">                ClusterTuple cluster = processCluster(clstr, nbmBuildDirFile, art);</span>
+<span class="nc bnc" id="L517" title="All 2 branches missed.">                if (cluster.newer) {</span>
+<span class="nc" id="L518">                    getLog().info(&quot;Copying &quot; + ArtifactIdUtils.toId(art) + &quot; to cluster &quot; + clstr);</span>
+<span class="nc" id="L519">                    File modules = new File(cluster.location, &quot;modules&quot;);</span>
+<span class="nc" id="L520">                    modules.mkdirs();</span>
+<span class="nc" id="L521">                    File config = new File(cluster.location, &quot;config&quot;);</span>
+<span class="nc" id="L522">                    File confModules = new File(config, &quot;Modules&quot;);</span>
+<span class="nc" id="L523">                    confModules.mkdirs();</span>
+<span class="nc" id="L524">                    File updateTracking = new File(cluster.location, &quot;update_tracking&quot;);</span>
+<span class="nc" id="L525">                    updateTracking.mkdirs();</span>
+<span class="nc" id="L526">                    final String cnb = ex.getModule();</span>
+<span class="nc" id="L527">                    final String cnbDashed = cnb.replace(&quot;.&quot;, &quot;-&quot;);</span>
+                    //do we need the file in some canotical name pattern in moduleArt?
+<span class="nc" id="L529">                    final File moduleArt = new File(modules, cnbDashed + &quot;.jar&quot;);</span>
+<span class="nc" id="L530">                    final String specVer = ex.getSpecVersion();</span>
+                    try {
+<span class="nc" id="L532">                        FileUtils.copyFile(art.getFile(), moduleArt);</span>
+<span class="nc" id="L533">                        final File moduleConf = new File(confModules, cnbDashed + &quot;.xml&quot;);</span>
+<span class="nc" id="L534">                        FileUtils.copyStreamToFile(() -&gt; new StringInputStream(createBundleConfigFile(cnb, ex.isBundleAutoload()), &quot;UTF-8&quot;), moduleConf);</span>
+<span class="nc" id="L535">                        FileUtils.copyStreamToFile(() -&gt; new StringInputStream(createBundleUpdateTracking(cnb, moduleArt, moduleConf, specVer), &quot;UTF-8&quot;), new File(updateTracking, cnbDashed + &quot;.xml&quot;));</span>
+<span class="nc" id="L536">                    } catch (IOException exc) {</span>
+<span class="nc" id="L537">                        getLog().error(exc);</span>
+<span class="nc" id="L538">                    }</span>
+                }
+<span class="nc" id="L540">            }</span>
+<span class="fc" id="L541">            getLog().info(&quot;Created NetBeans module cluster(s) at &quot; + nbmBuildDirFile.getAbsoluteFile());</span>
+
+<span class="fc" id="L543">        } else {</span>
+<span class="fc" id="L544">            throw new MojoExecutionException(&quot;This goal only makes sense on project with nbm-application packaging&quot;);</span>
+        }
+        //in 6.1 the rebuilt modules will be cached if the timestamp is not touched.
+<span class="fc" id="L547">        File[] files = nbmBuildDirFile.listFiles();</span>
+<span class="fc bfc" id="L548" title="All 2 branches covered.">        for (File file : files) {</span>
+<span class="pc bpc" id="L549" title="1 of 2 branches missed.">            if (file.isDirectory()) {</span>
+<span class="fc" id="L550">                File stamp = new File(file, &quot;.lastModified&quot;);</span>
+<span class="pc bpc" id="L551" title="1 of 2 branches missed.">                if (!stamp.exists()) {</span>
+                    try {
+<span class="fc" id="L553">                        stamp.createNewFile();</span>
+<span class="nc" id="L554">                    } catch (IOException ex) {</span>
+<span class="nc" id="L555">                        ex.printStackTrace();</span>
+<span class="fc" id="L556">                    }</span>
+                }
+<span class="fc" id="L558">                stamp.setLastModified(getOutputTimestampOrNow(project).getTime());</span>
+            }
+        }
+        try {
+<span class="fc" id="L562">            createBinEtcDir(nbmBuildDirFile, brandingToken);</span>
+<span class="nc" id="L563">        } catch (IOException ex) {</span>
+<span class="nc" id="L564">            throw new MojoExecutionException(&quot;Cannot process etc folder content creation.&quot;, ex);</span>
+<span class="fc" id="L565">        }</span>
+<span class="fc" id="L566">    }</span>
+    private static final int SET_INITIAL_SIZE = 200;
+    private static final int MAP_INITIALSIZE = 50;
+<span class="fc" id="L569">    private static final Pattern PATT = Pattern.compile(</span>
+            &quot;.*targetcluster=\&quot;([a-zA-Z0-9_\\.\\-]+)\&quot;.*&quot;, Pattern.DOTALL);
+
+    private String findCluster(JarFile jf) throws MojoFailureException, IOException {
+<span class="nc" id="L573">        ZipEntry entry = jf.getEntry(&quot;Info/info.xml&quot;);</span>
+<span class="nc" id="L574">        InputStream ins = jf.getInputStream(entry);</span>
+<span class="nc" id="L575">        String str = IOUtil.toString(ins, &quot;UTF8&quot;);</span>
+<span class="nc" id="L576">        Matcher m = PATT.matcher(str);</span>
+<span class="nc bnc" id="L577" title="All 2 branches missed.">        if (!m.matches()) {</span>
+<span class="nc" id="L578">            getLog().info(&quot;Cannot find cluster for &quot; + jf.getName() + &quot; Falling back to default value - '&quot;</span>
+                    + defaultCluster + &quot;'.&quot;);
+<span class="nc" id="L580">            return defaultCluster;</span>
+        } else {
+<span class="nc" id="L582">            return m.group(1);</span>
+        }
+    }
+
+    /**
+     *
+     * @param buildDir Directory where the platform bundle is built
+     * @param brandingToken
+     *
+     * @throws java.io.IOException
+     */
+    private void createBinEtcDir(File buildDir, String brandingToken) throws IOException, MojoExecutionException {
+<span class="fc" id="L594">        File etcDir = new File(buildDir + File.separator + &quot;etc&quot;);</span>
+<span class="fc" id="L595">        etcDir.mkdir();</span>
+
+        // create app.clusters which contains a list of clusters to include in the application
+<span class="fc" id="L598">        File clusterConf = new File(etcDir + File.separator + brandingToken + &quot;.clusters&quot;);</span>
+        String clustersString;
+<span class="pc bpc" id="L600" title="1 of 2 branches missed.">        if (etcClustersFile != null) {</span>
+<span class="nc" id="L601">            clustersString = FileUtils.fileRead(etcClustersFile, &quot;UTF-8&quot;);</span>
+        } else {
+<span class="fc" id="L603">            clusterConf.createNewFile();</span>
+<span class="fc" id="L604">            StringBuilder buffer = new StringBuilder();</span>
+<span class="fc" id="L605">            File[] clusters = buildDir.listFiles(new FileFilter() {</span>
+
+                @Override
+                public boolean accept(File pathname) {
+<span class="fc" id="L609">                    return new File(pathname, &quot;.lastModified&quot;).exists();</span>
+                }
+            });
+<span class="fc bfc" id="L612" title="All 2 branches covered.">            for (File cluster : clusters) {</span>
+<span class="fc" id="L613">                buffer.append(cluster.getName());</span>
+<span class="fc" id="L614">                buffer.append(&quot;\n&quot;);</span>
+            }
+<span class="fc" id="L616">            clustersString = buffer.toString();</span>
+        }
+
+<span class="fc" id="L619">        FileUtils.fileWrite(clusterConf.getAbsolutePath(), clustersString);</span>
+
+<span class="fc" id="L621">        File confFile = etcConfFile;</span>
+        String str;
+<span class="pc bpc" id="L623" title="1 of 2 branches missed.">        if (confFile == null) {</span>
+<span class="fc" id="L624">            File harnessDir = new File(buildDir, &quot;harness&quot;);</span>
+            // app.conf contains default options and other settings
+<span class="fc" id="L626">            confFile = new File(</span>
+<span class="fc" id="L627">                    harnessDir.getAbsolutePath() + File.separator + &quot;etc&quot; + File.separator + &quot;app.conf&quot;);</span>
+<span class="pc bpc" id="L628" title="1 of 2 branches missed.">            if (confFile.exists()) {</span>
+<span class="nc" id="L629">                str = FileUtils.fileRead(confFile, &quot;UTF-8&quot;);</span>
+            } else {
+<span class="fc" id="L631">                getLog().debug(&quot;Using fallback app.conf shipping with the nbm-maven-plugin.&quot;);</span>
+<span class="fc" id="L632">                try (InputStream instream = getClass().getClassLoader().getResourceAsStream(&quot;harness/etc/app.conf&quot;)) {</span>
+<span class="fc" id="L633">                    str = IOUtil.toString(instream, &quot;UTF-8&quot;);</span>
+                }
+            }
+<span class="fc" id="L636">        } else {</span>
+<span class="nc" id="L637">            str = FileUtils.fileRead(confFile, &quot;UTF-8&quot;);</span>
+        }
+<span class="fc" id="L639">        File confDestFile = new File(</span>
+<span class="fc" id="L640">                etcDir.getAbsolutePath() + File.separator + brandingToken + &quot;.conf&quot;);</span>
+
+<span class="fc" id="L642">        str = str.replace(&quot;${branding.token}&quot;, brandingToken);</span>
+<span class="fc" id="L643">        FileUtils.fileWrite(confDestFile.getAbsolutePath(), &quot;UTF-8&quot;, str);</span>
+
+<span class="fc" id="L645">        File destBinDir = new File(buildDir + File.separator + &quot;bin&quot;);</span>
+<span class="fc" id="L646">        destBinDir.mkdir();</span>
+
+        File binDir;
+<span class="fc" id="L649">        File destExeW = new File(destBinDir, brandingToken + &quot;_w.exe&quot;);</span>
+<span class="fc" id="L650">        File destExe = new File(destBinDir, brandingToken + &quot;.exe&quot;);</span>
+<span class="fc" id="L651">        File destExe64 = new File(destBinDir, brandingToken + &quot;64.exe&quot;);</span>
+<span class="fc" id="L652">        File destSh = new File(destBinDir, brandingToken);</span>
+
+<span class="fc" id="L654">        File harnessDir = new File(buildDir, &quot;harness&quot;);</span>
+        //we have org-netbeans-modules-apisupport-harness in target area, just use it's own launchers.
+<span class="fc" id="L656">        binDir = new File(harnessDir.getAbsolutePath() + File.separator + &quot;launchers&quot;);</span>
+<span class="pc bpc" id="L657" title="1 of 2 branches missed.">        if (binDir.exists()) {</span>
+<span class="fc" id="L658">            File exe = new File(binDir, &quot;app.exe&quot;);</span>
+<span class="fc" id="L659">            FileUtils.copyFile(exe, destExe);</span>
+<span class="fc" id="L660">            File exe64 = new File(binDir, &quot;app64.exe&quot;);</span>
+<span class="pc bpc" id="L661" title="1 of 2 branches missed.">            if (exe64.isFile()) {</span>
+<span class="fc" id="L662">                FileUtils.copyFile(exe64, destExe64);</span>
+            }
+<span class="fc" id="L664">            File exew = new File(binDir, &quot;app_w.exe&quot;);</span>
+<span class="pc bpc" id="L665" title="1 of 2 branches missed.">            if (exew.exists()) //in 6.7 the _w.exe file is no more.</span>
+            {
+<span class="nc" id="L667">                FileUtils.copyFile(exew, destExeW);</span>
+            }
+<span class="fc" id="L669">            File sh = new File(binDir, &quot;app.sh&quot;);</span>
+<span class="fc" id="L670">            FileUtils.copyFile(sh, destSh);</span>
+<span class="fc" id="L671">        } else {</span>
+<span class="nc" id="L672">            File nbm = getHarnessNbm();</span>
+<span class="nc" id="L673">            try (ZipFile zip = new ZipFile(nbm)) {</span>
+<span class="nc" id="L674">                getLog().debug(&quot;Using fallback executables from downloaded org-netbeans-modules-apisupport-harness nbm file.&quot;);</span>
+<span class="nc" id="L675">                writeFromZip(zip, &quot;netbeans/launchers/app.sh&quot;, destSh, true);</span>
+<span class="nc" id="L676">                writeFromZip(zip, &quot;netbeans/launchers/app.exe&quot;, destExe, true);</span>
+<span class="nc" id="L677">                writeFromZip(zip, &quot;netbeans/launchers/app64.exe&quot;, destExe64, false);</span>
+<span class="nc" id="L678">                writeFromZip(zip, &quot;netbeans/launchers/app_w.exe&quot;, destExeW, false);</span>
+            }
+        }
+
+<span class="pc bpc" id="L682" title="1 of 2 branches missed.">        if (binDirectory != null) {</span>
+            //we have custom launchers, only overwrite the ones the user provided.
+<span class="nc" id="L684">            binDir = binDirectory;</span>
+<span class="nc" id="L685">            File[] fls = binDir.listFiles();</span>
+<span class="nc bnc" id="L686" title="All 2 branches missed.">            if (fls == null) {</span>
+<span class="nc" id="L687">                throw new MojoExecutionException(&quot;Parameter 'binDirectory' has to point to an existing folder.&quot;);</span>
+            }
+<span class="nc bnc" id="L689" title="All 2 branches missed.">            for (File fl : fls) {</span>
+<span class="nc" id="L690">                String name = fl.getName();</span>
+<span class="nc" id="L691">                File dest = null;</span>
+<span class="nc bnc" id="L692" title="All 2 branches missed.">                if (name.endsWith(&quot;_w.exe&quot;)) {</span>
+<span class="nc" id="L693">                    dest = destExeW;</span>
+<span class="nc bnc" id="L694" title="All 2 branches missed.">                } else if (name.endsWith(&quot;64.exe&quot;)) {</span>
+<span class="nc" id="L695">                    dest = destExe64;</span>
+<span class="nc bnc" id="L696" title="All 2 branches missed.">                } else if (name.endsWith(&quot;.exe&quot;)) {</span>
+<span class="nc" id="L697">                    dest = destExe;</span>
+<span class="nc bnc" id="L698" title="All 4 branches missed.">                } else if (!name.contains(&quot;.&quot;) || name.endsWith(&quot;.sh&quot;)) {</span>
+<span class="nc" id="L699">                    dest = destSh;</span>
+                }
+<span class="nc bnc" id="L701" title="All 4 branches missed.">                if (dest != null &amp;&amp; fl.exists()) //in 6.7 the _w.exe file is no more.</span>
+                {
+<span class="nc" id="L703">                    FileUtils.copyFile(fl, dest);</span>
+                } else {
+                    //warn about file not being copied
+                }
+            }
+        }
+
+<span class="fc" id="L710">        Project antProject = antProject();</span>
+
+<span class="fc" id="L712">        Chmod chmod = (Chmod) antProject.createTask(&quot;chmod&quot;);</span>
+<span class="fc" id="L713">        FileSet fs = new FileSet();</span>
+<span class="fc" id="L714">        fs.setDir(destBinDir);</span>
+<span class="fc" id="L715">        fs.setIncludes(&quot;*&quot;);</span>
+<span class="fc" id="L716">        chmod.addFileset(fs);</span>
+<span class="fc" id="L717">        chmod.setPerm(&quot;755&quot;);</span>
+<span class="fc" id="L718">        chmod.execute();</span>
+<span class="fc" id="L719">    }</span>
+
+    /* private void writeFile(String path, File destSh) throws IOException {
+        try (InputStream instream = getClass().getClassLoader().getResourceAsStream(path); OutputStream output = new BufferedOutputStream(new FileOutputStream(destSh))) {
+            if (instream == null) {
+                throw new FileNotFoundException(path);
+            }
+            destSh.createNewFile();
+            IOUtil.copy(instream, output);
+        }
+    }
+     */
+    private ClusterTuple processCluster(String cluster, File nbmBuildDirFile, Artifact art) {
+<span class="nc" id="L732">        File clusterFile = new File(nbmBuildDirFile, cluster);</span>
+<span class="nc" id="L733">        boolean newer = false;</span>
+<span class="nc bnc" id="L734" title="All 2 branches missed.">        if (!clusterFile.exists()) {</span>
+<span class="nc" id="L735">            clusterFile.mkdir();</span>
+<span class="nc" id="L736">            newer = true;</span>
+        } else {
+<span class="nc" id="L738">            File stamp = new File(clusterFile, &quot;.lastModified&quot;);</span>
+<span class="nc bnc" id="L739" title="All 2 branches missed.">            if (stamp.lastModified() &lt; art.getFile().lastModified()) {</span>
+<span class="nc" id="L740">                newer = true;</span>
+            }
+        }
+<span class="nc" id="L743">        return new ClusterTuple(clusterFile, newer);</span>
+    }
+
+    private void externalDownload(File f, InputStream is) throws IOException {
+        // Cf. org.netbeans.nbbuild.AutoUpdate
+<span class="nc" id="L748">        BufferedReader r = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));</span>
+<span class="nc" id="L749">        long crc = -1;</span>
+<span class="nc" id="L750">        long size = -1;</span>
+<span class="nc" id="L751">        boolean found = false;</span>
+        String line;
+<span class="nc bnc" id="L753" title="All 2 branches missed.">        while ((line = r.readLine()) != null) {</span>
+<span class="nc bnc" id="L754" title="All 2 branches missed.">            if (line.startsWith(&quot;CRC:&quot;)) {</span>
+<span class="nc" id="L755">                crc = Long.parseLong(line.substring(4).trim());</span>
+<span class="nc bnc" id="L756" title="All 2 branches missed.">            } else if (line.startsWith(&quot;URL:&quot;)) {</span>
+<span class="nc" id="L757">                String rest = line.substring(4).trim();</span>
+<span class="nc bnc" id="L758" title="All 2 branches missed.">                if (rest.startsWith(&quot;m2:/&quot;)) {</span>
+<span class="nc bnc" id="L759" title="All 2 branches missed.">                    if (!found) {</span>
+<span class="nc" id="L760">                        String[] coords = rest.substring(4).trim().split(&quot;:&quot;);</span>
+                        Artifact artifact;
+<span class="nc" id="L762">                        String type = coords[3];</span>
+<span class="nc" id="L763">                        ArtifactType artifactType = artifacts.getArtifactType(type);</span>
+<span class="nc bnc" id="L764" title="All 2 branches missed.">                        if (coords.length == 4) {</span>
+<span class="nc" id="L765">                            artifact = new DefaultArtifact(coords[0], coords[1],  null, artifactType.getExtension(), coords[2], artifactType);</span>
+                        } else {
+<span class="nc" id="L767">                            artifact = new DefaultArtifact(coords[0], coords[1], coords[4], artifactType.getExtension(), coords[2], artifactType);</span>
+                        }
+                        try {
+<span class="nc" id="L770">                            ArtifactRequest request = new ArtifactRequest(artifact, project.getRemoteProjectRepositories(), &quot;nbm&quot;);</span>
+<span class="nc" id="L771">                            org.eclipse.aether.resolution.ArtifactResult result = repositorySystem.resolveArtifact(session.getRepositorySession(), request);</span>
+<span class="nc" id="L772">                            artifact = result.getArtifact();</span>
+<span class="nc" id="L773">                            FileUtils.copyFile(artifact.getFile(), f);</span>
+<span class="nc" id="L774">                            found = true;</span>
+<span class="nc" id="L775">                        } catch (ArtifactResolutionException x) {</span>
+<span class="nc" id="L776">                            getLog().warn(&quot;Cannot find &quot; + line.substring(8), x);</span>
+<span class="nc" id="L777">                        }</span>
+<span class="nc" id="L778">                    }</span>
+<span class="nc bnc" id="L779" title="All 2 branches missed.">                } else if (!found) {</span>
+<span class="nc" id="L780">                    String url = line.substring(4).trim();</span>
+                    try {
+                        // XXX use Wagon API instead
+<span class="nc" id="L783">                        FileUtils.copyURLToFile(new URL(url), f);</span>
+<span class="nc" id="L784">                        found = true;</span>
+<span class="nc" id="L785">                    } catch (IOException x) {</span>
+<span class="nc" id="L786">                        getLog().warn(&quot;Cannot download &quot; + url, x);</span>
+<span class="nc" id="L787">                    }</span>
+                }
+<span class="nc bnc" id="L789" title="All 2 branches missed.">            } else if (line.startsWith(&quot;SIZE:&quot;)) {</span>
+<span class="nc" id="L790">                size = Long.parseLong(line.substring(5).trim());</span>
+            } else {
+<span class="nc" id="L792">                getLog().warn(&quot;Unrecognized line: &quot; + line);</span>
+            }
+        }
+<span class="nc bnc" id="L795" title="All 2 branches missed.">        if (!found) {</span>
+<span class="nc" id="L796">            throw new IOException(&quot;Could not download &quot; + f);</span>
+        }
+<span class="nc bnc" id="L798" title="All 4 branches missed.">        if (crc != -1 &amp;&amp; crc != crcForFile(f).getValue()) {</span>
+<span class="nc" id="L799">            throw new IOException(&quot;CRC-32 of &quot; + f + &quot; does not match declared &quot; + crc);</span>
+        }
+<span class="nc bnc" id="L801" title="All 4 branches missed.">        if (size != -1 &amp;&amp; size != f.length()) {</span>
+<span class="nc" id="L802">            throw new IOException(&quot;Size of &quot; + f + &quot; does not match declared &quot; + size);</span>
+        }
+<span class="nc" id="L804">    }</span>
+
+    private File getHarnessNbm() throws MojoExecutionException {
+<span class="fc" id="L807">        Collection&lt;Artifact&gt; projectArtifacts = RepositoryUtils.toArtifacts(project.getArtifacts());</span>
+<span class="fc" id="L808">        String version = null;</span>
+<span class="pc bpc" id="L809" title="1 of 2 branches missed.">        for (Artifact a : projectArtifacts) {</span>
+<span class="nc bnc" id="L810" title="All 4 branches missed.">            if ((groupIdPrefix + &quot;.modules&quot;).equals(a.getGroupId()) &amp;&amp; &quot;org-netbeans-bootstrap&quot;.equals(a.getArtifactId())) {</span>
+                //base version in non-snapshot should equals version, in snapshots to X-SNAPSHOT, not timestamp
+<span class="nc" id="L812">                version = a.getBaseVersion();</span>
+<span class="nc" id="L813">                break;</span>
+            }
+<span class="nc" id="L815">        }</span>
+<span class="pc bpc" id="L816" title="1 of 2 branches missed.">        if (version == null) {</span>
+<span class="fc" id="L817">            throw new MojoExecutionException(</span>
+                    &quot;We could not find org-netbeans-bootstrap among the modules in the application. &quot;
+                    + &quot;Launchers could not be found.&quot;);
+        }
+<span class="nc" id="L821">        ArtifactType nmbFileType = artifacts.getArtifactType(NbmFileArtifactHandler.NAME);</span>
+<span class="nc" id="L822">        Artifact nbmArt = new DefaultArtifact(</span>
+                groupIdPrefix + &quot;.modules&quot;,
+                &quot;org-netbeans-modules-apisupport-harness&quot;,
+                null,
+<span class="nc" id="L826">                nmbFileType.getExtension(),</span>
+                version,
+                nmbFileType);
+        try {
+<span class="nc" id="L830">            ArtifactRequest request = new ArtifactRequest(nbmArt, project.getRemoteProjectRepositories(), &quot;nbm&quot;);</span>
+<span class="nc" id="L831">            org.eclipse.aether.resolution.ArtifactResult result = repositorySystem.resolveArtifact(session.getRepositorySession(), request);</span>
+<span class="nc" id="L832">            nbmArt = result.getArtifact();</span>
+<span class="nc" id="L833">        } catch (ArtifactResolutionException e) {</span>
+<span class="nc" id="L834">            throw new MojoExecutionException(&quot;Failed to retrieve the nbm file from repository&quot;, e);</span>
+<span class="nc" id="L835">        }</span>
+<span class="nc" id="L836">        return nbmArt.getFile();</span>
+    }
+
+    private void writeFromZip(final ZipFile zip, String zipPath, File destFile, boolean mandatory) throws MojoExecutionException, IOException {
+<span class="nc" id="L840">        final ZipEntry path = zip.getEntry(zipPath);</span>
+<span class="nc bnc" id="L841" title="All 2 branches missed.">        if (path == null) {</span>
+<span class="nc bnc" id="L842" title="All 2 branches missed.">            if (mandatory) {</span>
+<span class="nc" id="L843">                throw new MojoExecutionException(zipPath + &quot; not found in &quot; + zip.getName());</span>
+            }
+<span class="nc" id="L845">            getLog().debug(zipPath + &quot; is not present in &quot; + zip.getName());</span>
+<span class="nc" id="L846">            return;</span>
+        }
+<span class="nc" id="L848">        FileUtils.copyStreamToFile(() -&gt; zip.getInputStream(path), destFile);</span>
+<span class="nc" id="L849">    }</span>
+
+    private static void addToMap(Map&lt;String, Set&lt;String&gt;&gt; map, String clusterName, List&lt;String&gt; newValues) {
+<span class="fc" id="L852">        Set&lt;String&gt; lst = map.get(clusterName);</span>
+<span class="fc bfc" id="L853" title="All 2 branches covered.">        if (lst == null) {</span>
+<span class="fc" id="L854">            lst = new HashSet&lt;&gt;();</span>
+<span class="fc" id="L855">            map.put(clusterName, lst);</span>
+        }
+<span class="pc bpc" id="L857" title="1 of 2 branches missed.">        if (newValues != null) {</span>
+<span class="fc" id="L858">            lst.addAll(newValues);</span>
+        }
+<span class="fc" id="L860">    }</span>
+
+    private static List&lt;String&gt; findByDependencies(Map&lt;String, Set&lt;String&gt;&gt; clusterDependencies, String spec) {
+<span class="fc" id="L863">        List&lt;String&gt; toRet = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L864" title="All 2 branches covered.">        for (Map.Entry&lt;String, Set&lt;String&gt;&gt; entry : clusterDependencies.entrySet()) {</span>
+<span class="fc bfc" id="L865" title="All 2 branches covered.">            if (entry.getValue().contains(spec)) {</span>
+<span class="fc" id="L866">                toRet.add(entry.getKey());</span>
+            }
+<span class="fc" id="L868">        }</span>
+<span class="fc" id="L869">        return toRet;</span>
+    }
+
+    //the basic idea is that bundle's cluster can be determined by who depends on it.
+    //simplest case is when a module depends on it. If there are more, we need to pick one that is &quot;lower in the stack,
+    //that's what cluster2depClusters is for.
+    //the rest needs to be determined in more sofisticated manner.
+    //start from bundles with known cluster and see what other bundles they depend on.
+    //stamp all these with the same cluster. do it recursively.
+    //At the end process the remaining bundles in reverse order.
+    //Check if *they* depend on a bundle with known cluster and so on..
+    //A few unsolved cases:
+    // - we never update the cluster information once a match was found,
+    //   but there is a possibility that later in the processing the cluster could be &quot;lowered&quot;.
+    // - 2 or more modules from unrelated clusters we cannot easily decide,
+    //   most likely should be in common denominator cluster but our cluster2depClusters map is not transitive,
+    //   only lists direct dependencies
+    static void assignClustersToBundles(MavenProject mavenProject, List&lt;BundleTuple&gt; bundles, Set&lt;String&gt; wrappedBundleCNBs,
+                                        Map&lt;String, Set&lt;String&gt;&gt; clusterDependencies,
+                                        Map&lt;String, Set&lt;String&gt;&gt; cluster2depClusters, Log log) {
+<span class="fc bfc" id="L889" title="All 2 branches covered.">        Collection&lt;Artifact&gt; directDeps = mavenProject != null ? RepositoryUtils.toArtifacts(MavenInfraUtils.getDependencyArtifacts(mavenProject)) : bundles.stream().map(b -&gt; b.artifact).filter(Objects::nonNull).collect(Collectors.toSet());</span>
+<span class="pc bnc" id="L890" title="All 2 branches missed.">        Predicate&lt;Artifact&gt; isTransitive = a -&gt; !directDeps.contains(a);</span>
+<span class="fc" id="L891">        List&lt;BundleTuple&gt; toProcess = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L892">        List&lt;BundleTuple&gt; known = new ArrayList&lt;&gt;();</span>
+<span class="fc bfc" id="L893" title="All 2 branches covered.">        for (Iterator&lt;BundleTuple&gt; it = bundles.iterator(); it.hasNext();) {</span>
+<span class="fc" id="L894">            BundleTuple ent = it.next();</span>
+<span class="fc" id="L895">            Artifact art = ent.artifact;</span>
+<span class="fc" id="L896">            ExamineManifest ex = ent.manifest;</span>
+<span class="fc" id="L897">            String spec = ex.getModule();</span>
+            //null check for tests
+            //have a way to force inclusion of osgi items. Direct dependency is never wrapped by modules.
+<span class="pc bpc" id="L900" title="5 of 6 branches missed.">            if (art != null &amp;&amp; isTransitive.test(art) &amp;&amp; wrappedBundleCNBs.contains(spec)) {</span>
+                // we already have this one as a wrapped module.
+<span class="nc" id="L902">                log.debug(&quot;Not including bundle &quot; + ArtifactIdUtils.toVersionlessId(art)</span>
+                        + &quot;. It is already included in a NetBeans module&quot;);
+<span class="nc" id="L904">                it.remove();</span>
+<span class="nc" id="L905">                continue;</span>
+            }
+<span class="fc" id="L907">            List&lt;String&gt; depclusters = findByDependencies(clusterDependencies, spec);</span>
+<span class="fc bfc" id="L908" title="All 2 branches covered.">            if (depclusters.size() == 1) {</span>
+<span class="fc" id="L909">                ent.cluster = depclusters.get(0);</span>
+<span class="fc" id="L910">                known.add(ent);</span>
+<span class="pc bpc" id="L911" title="1 of 2 branches missed.">            } else if (depclusters.isEmpty()) {</span>
+<span class="fc" id="L912">                toProcess.add(ent);</span>
+            } else {
+                //more results.. from 2 dependent clusters pick the one that is lower in the stack.
+<span class="nc bnc" id="L915" title="All 2 branches missed.">                for (Iterator&lt;String&gt; it2 = depclusters.iterator(); it2.hasNext();) {</span>
+<span class="nc" id="L916">                    String s = it2.next();</span>
+<span class="nc" id="L917">                    Set&lt;String&gt; depsCs = cluster2depClusters.get(s);</span>
+<span class="nc" id="L918">                    boolean removeS = false;</span>
+<span class="nc bnc" id="L919" title="All 2 branches missed.">                    for (String sDep : depclusters) {</span>
+<span class="nc bnc" id="L920" title="All 2 branches missed.">                        if (s.equals(sDep)) {</span>
+<span class="nc" id="L921">                            continue;</span>
+                        }
+<span class="nc bnc" id="L923" title="All 4 branches missed.">                        if (depsCs != null &amp;&amp; depsCs.contains(sDep)) {</span>
+<span class="nc" id="L924">                            removeS = true;</span>
+                        }
+<span class="nc" id="L926">                    }</span>
+<span class="nc bnc" id="L927" title="All 2 branches missed.">                    if (removeS) {</span>
+<span class="nc" id="L928">                        it2.remove();</span>
+                    }
+<span class="nc" id="L930">                }</span>
+                //TODO still some free room there,
+                //what if they don't directly depend on each other but still are related
+<span class="nc" id="L933">                ent.cluster = depclusters.get(0);</span>
+<span class="nc" id="L934">                known.add(ent);</span>
+            }
+<span class="fc" id="L936">        }</span>
+<span class="fc bfc" id="L937" title="All 2 branches covered.">        if (!toProcess.isEmpty()) {</span>
+<span class="fc" id="L938">            walkKnownBundleDependenciesDown(known, toProcess);</span>
+        }
+<span class="fc bfc" id="L940" title="All 2 branches covered.">        if (!toProcess.isEmpty()) {</span>
+<span class="fc" id="L941">            walkKnownBundleDependenciesUp(known, toProcess);</span>
+        }
+<span class="fc" id="L943">    }</span>
+
+    private static void walkKnownBundleDependenciesDown(List&lt;BundleTuple&gt; known, List&lt;BundleTuple&gt; toProcess) {
+<span class="fc" id="L946">        boolean atLeastOneWasFound = false;</span>
+<span class="fc bfc" id="L947" title="All 2 branches covered.">        for (Iterator&lt;BundleTuple&gt; it = toProcess.iterator(); it.hasNext();) {</span>
+<span class="fc" id="L948">            BundleTuple bundleTuple = it.next();</span>
+<span class="fc" id="L949">            boolean found = false;</span>
+<span class="fc bfc" id="L950" title="All 2 branches covered.">            for (BundleTuple knownBT : known) {</span>
+<span class="fc bfc" id="L951" title="All 2 branches covered.">                if (!intersection(bundleTuple.manifest.getOsgiExports(), knownBT.manifest.getOsgiImports()).isEmpty()) {</span>
+<span class="fc" id="L952">                    found = true;</span>
+<span class="fc" id="L953">                    bundleTuple.cluster = knownBT.cluster;</span>
+<span class="fc" id="L954">                    break;</span>
+                }
+                //dependencyTokens are requireBundle - matches the module property
+<span class="pc bpc" id="L957" title="1 of 2 branches missed.">                if (knownBT.manifest.getDependencyTokens().contains(bundleTuple.manifest.getModule())) {</span>
+<span class="nc" id="L958">                    found = true;</span>
+<span class="nc" id="L959">                    bundleTuple.cluster = knownBT.cluster;</span>
+<span class="nc" id="L960">                    break;</span>
+                }
+
+<span class="fc" id="L963">            }</span>
+<span class="fc bfc" id="L964" title="All 2 branches covered.">            if (found) {</span>
+<span class="fc" id="L965">                atLeastOneWasFound = true;</span>
+<span class="fc" id="L966">                it.remove();</span>
+<span class="fc" id="L967">                known.add(bundleTuple);</span>
+            }
+
+<span class="fc" id="L970">        }</span>
+<span class="pc bpc" id="L971" title="1 of 4 branches missed.">        if (!toProcess.isEmpty() &amp;&amp; atLeastOneWasFound) {</span>
+<span class="nc" id="L972">            walkKnownBundleDependenciesDown(known, toProcess);</span>
+        }
+<span class="fc" id="L974">    }</span>
+
+    private static void walkKnownBundleDependenciesUp(List&lt;BundleTuple&gt; known, List&lt;BundleTuple&gt; toProcess) {
+<span class="fc" id="L977">        boolean atLeastOneWasFound = false;</span>
+<span class="fc bfc" id="L978" title="All 2 branches covered.">        for (Iterator&lt;BundleTuple&gt; it = toProcess.iterator(); it.hasNext();) {</span>
+<span class="fc" id="L979">            BundleTuple bundleTuple = it.next();</span>
+<span class="fc" id="L980">            boolean found = false;</span>
+<span class="pc bpc" id="L981" title="1 of 2 branches missed.">            for (BundleTuple knownBT : known) {</span>
+<span class="pc bpc" id="L982" title="1 of 2 branches missed.">                if (!intersection(bundleTuple.manifest.getOsgiImports(), knownBT.manifest.getOsgiExports()).isEmpty()) {</span>
+<span class="fc" id="L983">                    found = true;</span>
+<span class="fc" id="L984">                    bundleTuple.cluster = knownBT.cluster;</span>
+<span class="fc" id="L985">                    break;</span>
+                }
+                //dependencyTokens are requireBundle - matches the module property
+<span class="nc bnc" id="L988" title="All 2 branches missed.">                if (bundleTuple.manifest.getDependencyTokens().contains(knownBT.manifest.getModule())) {</span>
+<span class="nc" id="L989">                    found = true;</span>
+<span class="nc" id="L990">                    bundleTuple.cluster = knownBT.cluster;</span>
+<span class="nc" id="L991">                    break;</span>
+                }
+
+<span class="nc" id="L994">            }</span>
+<span class="pc bpc" id="L995" title="1 of 2 branches missed.">            if (found) {</span>
+<span class="fc" id="L996">                atLeastOneWasFound = true;</span>
+<span class="fc" id="L997">                it.remove();</span>
+<span class="fc" id="L998">                known.add(bundleTuple);</span>
+            }
+
+<span class="fc" id="L1001">        }</span>
+<span class="pc bpc" id="L1002" title="3 of 4 branches missed.">        if (!toProcess.isEmpty() &amp;&amp; atLeastOneWasFound) {</span>
+<span class="nc" id="L1003">            walkKnownBundleDependenciesDown(known, toProcess);</span>
+        }
+<span class="pc bpc" id="L1005" title="3 of 4 branches missed.">        if (!toProcess.isEmpty() &amp;&amp; atLeastOneWasFound) {</span>
+<span class="nc" id="L1006">            walkKnownBundleDependenciesUp(known, toProcess);</span>
+        }
+<span class="fc" id="L1008">    }</span>
+
+    //static and default for tests..
+    static Map&lt;String, Set&lt;String&gt;&gt; computeClusterOrdering(Map&lt;String, Set&lt;String&gt;&gt; clusterDependencies,
+            Map&lt;String, Set&lt;String&gt;&gt; clusterModules) {
+<span class="fc" id="L1013">        Map&lt;String, Set&lt;String&gt;&gt; cluster2depClusters = new HashMap&lt;&gt;();</span>
+<span class="fc bfc" id="L1014" title="All 2 branches covered.">        for (Map.Entry&lt;String, Set&lt;String&gt;&gt; entry : clusterDependencies.entrySet()) {</span>
+<span class="fc" id="L1015">            String cluster = entry.getKey();</span>
+<span class="fc" id="L1016">            Set&lt;String&gt; deps = entry.getValue();</span>
+<span class="fc bfc" id="L1017" title="All 2 branches covered.">            for (Map.Entry&lt;String, Set&lt;String&gt;&gt; subEnt : clusterModules.entrySet()) {</span>
+<span class="fc bfc" id="L1018" title="All 2 branches covered.">                if (subEnt.getKey().equals(cluster)) {</span>
+<span class="fc" id="L1019">                    continue;</span>
+                }
+<span class="fc bfc" id="L1021" title="All 2 branches covered.">                if (!intersection(subEnt.getValue(), deps).isEmpty()) {</span>
+<span class="fc" id="L1022">                    addToMap(cluster2depClusters, cluster, Collections.singletonList(subEnt.getKey()));</span>
+                }
+<span class="fc" id="L1024">            }</span>
+<span class="fc" id="L1025">        }</span>
+<span class="fc" id="L1026">        return cluster2depClusters;</span>
+    }
+
+    private static Set&lt;String&gt; intersection(Set&lt;String&gt; first, Collection&lt;String&gt; second) {
+<span class="fc" id="L1030">        Set&lt;String&gt; intersection = new HashSet&lt;&gt;(first);</span>
+<span class="fc" id="L1031">        intersection.retainAll(second);</span>
+<span class="fc" id="L1032">        return intersection;</span>
+    }
+
+    static class BundleTuple {
+
+        final Artifact artifact;
+        final ExamineManifest manifest;
+        String cluster;
+
+<span class="fc" id="L1041">        BundleTuple(Artifact artifact, ExamineManifest manifest) {</span>
+<span class="fc" id="L1042">            this.artifact = artifact;</span>
+<span class="fc" id="L1043">            this.manifest = manifest;</span>
+<span class="fc" id="L1044">        }</span>
+
+    }
+
+    private static class ClusterTuple {
+
+        final File location;
+        final boolean newer;
+
+<span class="nc" id="L1053">        private ClusterTuple(File clusterFile, boolean newer) {</span>
+<span class="nc" id="L1054">            location = clusterFile;</span>
+<span class="nc" id="L1055">            this.newer = newer;</span>
+<span class="nc" id="L1056">        }</span>
+    }
+
+    static String createBundleConfigFile(String cnb, boolean autoload) {
+<span class="fc" id="L1060">        return &quot;&lt;?xml version=\&quot;1.0\&quot; encoding=\&quot;UTF-8\&quot;?&gt;\n&quot;</span>
+                + &quot;&lt;!DOCTYPE module PUBLIC \&quot;-//NetBeans//DTD Module Status 1.0//EN\&quot;\n&quot;
+                + &quot;                        \&quot;http://www.netbeans.org/dtds/module-status-1_0.dtd\&quot;&gt;\n&quot;
+                + &quot;&lt;module name=\&quot;&quot; + cnb + &quot;\&quot;&gt;\n&quot;
+                + &quot;    &lt;param name=\&quot;autoload\&quot;&gt;&quot; + autoload + &quot;&lt;/param&gt;\n&quot;
+                + &quot;    &lt;param name=\&quot;eager\&quot;&gt;false&lt;/param&gt;\n&quot;
+<span class="pc bpc" id="L1066" title="1 of 2 branches missed.">                + (autoload ? &quot;&quot; : &quot;    &lt;param name=\&quot;enabled\&quot;&gt;true&lt;/param&gt;\n&quot;)</span>
+<span class="fc" id="L1067">                + &quot;    &lt;param name=\&quot;jar\&quot;&gt;modules/&quot; + cnb.replace(&quot;.&quot;, &quot;-&quot;) + &quot;.jar&lt;/param&gt;\n&quot;</span>
+                + &quot;    &lt;param name=\&quot;reloadable\&quot;&gt;false&lt;/param&gt;\n&quot;
+                + &quot;&lt;/module&gt;\n&quot;;
+    }
+
+    static String createBundleUpdateTracking(String cnb, File moduleArt, File moduleConf, String specVersion) throws IOException {
+
+<span class="fc" id="L1074">        return &quot;&lt;?xml version=\&quot;1.0\&quot; encoding=\&quot;UTF-8\&quot;?&gt;\n&quot;</span>
+                + &quot;&lt;module codename=\&quot;&quot; + cnb + &quot;\&quot;&gt;\n&quot;
+<span class="fc" id="L1076">                + &quot;    &lt;module_version install_time=\&quot;&quot; + System.currentTimeMillis()</span>
+                + &quot;\&quot; last=\&quot;true\&quot; origin=\&quot;installer\&quot; specification_version=\&quot;&quot; + specVersion + &quot;\&quot;&gt;\n&quot;
+<span class="fc" id="L1078">                + &quot;        &lt;file crc=\&quot;&quot; + crcForFile(moduleConf).getValue() + &quot;\&quot; name=\&quot;config/Modules/&quot; + cnb.replace(&quot;.&quot;, &quot;-&quot;) + &quot;.xml\&quot;/&gt;\n&quot;</span>
+<span class="fc" id="L1079">                + &quot;        &lt;file crc=\&quot;&quot; + crcForFile(moduleArt).getValue() + &quot;\&quot; name=\&quot;modules/&quot; + cnb.replace(&quot;.&quot;, &quot;-&quot;)</span>
+                + &quot;.jar\&quot;/&gt;\n&quot;
+                + &quot;    &lt;/module_version&gt;\n&quot;
+                + &quot;&lt;/module&gt;&quot;;
+
+    }
+
+    static CRC32 crcForFile(File inFile) throws IOException {
+<span class="fc" id="L1087">        CRC32 crc = new CRC32();</span>
+<span class="fc" id="L1088">        try (InputStream inFileStream = new FileInputStream(inFile)) {</span>
+<span class="fc" id="L1089">            byte[] array = new byte[(int) inFile.length()];</span>
+<span class="fc" id="L1090">            int len = inFileStream.read(array);</span>
+<span class="pc bpc" id="L1091" title="1 of 2 branches missed.">            if (len != array.length) {</span>
+<span class="nc" id="L1092">                throw new IOException(&quot;Cannot fully read &quot; + inFile);</span>
+            }
+<span class="fc" id="L1094">            crc.update(array);</span>
+        }
+<span class="fc" id="L1096">        return crc;</span>
+    }
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

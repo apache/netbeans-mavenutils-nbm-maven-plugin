@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CreateClusterMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">CreateClusterMojo.java</span></div><h1>CreateClusterMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.List;
+import org.apache.maven.artifact.Artifact;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
+import org.apache.maven.project.MavenProject;
+import org.apache.maven.project.MavenProjectHelper;
+import org.apache.maven.project.ProjectDependenciesResolver;
+import org.apache.netbeans.nbm.utils.ExamineManifest;
+import org.apache.tools.ant.BuildException;
+import org.apache.tools.ant.Project;
+import org.apache.tools.ant.filters.StringInputStream;
+import org.apache.tools.ant.taskdefs.Copy;
+import org.apache.tools.ant.types.FileSet;
+import org.codehaus.plexus.util.FileUtils;
+import org.eclipse.aether.RepositorySystem;
+
+import javax.inject.Inject;
+
+/**
+ * Create the NetBeans module clusters from reactor. Semi-deprecated; used only
+ * for standalone modules and &quot;suites&quot;.
+ *
+ * @author Milos Kleint
+ */
+@Mojo(name = &quot;cluster&quot;, aggregator = true, requiresDependencyResolution = ResolutionScope.RUNTIME)
+public final class CreateClusterMojo extends AbstractNbmMojo {
+
+    /**
+     * NetBeans module assembly build directory. directory where the the
+     * NetBeans jar and nbm file get constructed.
+     */
+    @Parameter(defaultValue = &quot;${project.build.directory}/nbm&quot;, property = &quot;maven.nbm.buildDir&quot;)
+    private File nbmBuildDir;
+
+    /**
+     * NetBeans module's cluster. Replaces the cluster element in module
+     * descriptor.
+     *
+     */
+    @Parameter(required = true, defaultValue = &quot;extra&quot;)
+    private String cluster;
+
+    /**
+     * directory where the the NetBeans cluster will be created.
+     */
+    @Parameter(defaultValue = &quot;${project.build.directory}/netbeans_clusters&quot;, required = true)
+    private File clusterBuildDir;
+
+    @Inject
+    public CreateClusterMojo(RepositorySystem repositorySystem, MavenProjectHelper mavenProjectHelper, ProjectDependenciesResolver projectDependenciesResolver, Artifacts artifacts) {
+<span class="fc" id="L78">        super(repositorySystem, mavenProjectHelper, projectDependenciesResolver, artifacts);</span>
+<span class="fc" id="L79">    }</span>
+
+    @Override
+    public void execute() throws MojoExecutionException, MojoFailureException {
+<span class="fc" id="L83">        Project antProject = registerNbmAntTasks();</span>
+
+<span class="pc bpc" id="L85" title="1 of 2 branches missed.">        if (!clusterBuildDir.exists()) {</span>
+<span class="fc" id="L86">            clusterBuildDir.mkdirs();</span>
+        }
+        // relativize to get path from target
+<span class="fc" id="L89">        Path relativizedfolder = Paths.get(session.getCurrentProject().getBuild().getDirectory()).relativize(nbmBuildDir.toPath());</span>
+<span class="fc" id="L90">        List&lt;MavenProject&gt; reactorProjects = session.getProjects();</span>
+<span class="pc bpc" id="L91" title="1 of 4 branches missed.">        if (reactorProjects != null &amp;&amp; !reactorProjects.isEmpty()) {</span>
+<span class="fc bfc" id="L92" title="All 2 branches covered.">            for (MavenProject proj : reactorProjects) {</span>
+                // nbmDir scan for each reactor project
+<span class="fc" id="L94">                File nbmDir = new File(proj.getBuild().getDirectory(), relativizedfolder.toString() + File.separator + &quot;clusters&quot;);</span>
+<span class="fc bfc" id="L95" title="All 2 branches covered.">                if (nbmDir.exists()) {</span>
+<span class="fc" id="L96">                    Copy copyTask = (Copy) antProject.createTask(&quot;copy&quot;);</span>
+<span class="fc" id="L97">                    copyTask.setTodir(clusterBuildDir);</span>
+<span class="fc" id="L98">                    copyTask.setOverwrite(true);</span>
+<span class="fc" id="L99">                    FileSet set = new FileSet();</span>
+<span class="fc" id="L100">                    set.setDir(nbmDir);</span>
+<span class="fc" id="L101">                    set.createInclude().setName(&quot;**&quot;);</span>
+<span class="fc" id="L102">                    copyTask.addFileset(set);</span>
+
+                    try {
+<span class="fc" id="L105">                        copyTask.execute();</span>
+<span class="nc" id="L106">                    } catch (BuildException ex) {</span>
+<span class="nc" id="L107">                        getLog().error(&quot;Cannot merge modules into cluster&quot;);</span>
+<span class="nc" id="L108">                        throw new MojoExecutionException(&quot;Cannot merge modules into cluster&quot;, ex);</span>
+<span class="fc" id="L109">                    }</span>
+<span class="fc" id="L110">                } else {</span>
+<span class="fc bfc" id="L111" title="All 2 branches covered.">                    if (&quot;nbm&quot;.equals(proj.getPackaging())) {</span>
+<span class="fc" id="L112">                        String error</span>
+                                = &quot;The NetBeans binary directory structure for &quot;
+<span class="fc" id="L114">                                + proj.getId()</span>
+                                + &quot; is not created yet.&quot;
+                                + &quot;\n Please execute 'mvn install nbm:cluster' &quot;
+                                + &quot;to build all relevant projects in the reactor.&quot;;
+<span class="fc" id="L118">                        throw new MojoFailureException(error);</span>
+                    }
+<span class="pc bpc" id="L120" title="1 of 2 branches missed.">                    if (&quot;bundle&quot;.equals(proj.getPackaging())) {</span>
+<span class="fc" id="L121">                        Artifact art = proj.getArtifact();</span>
+<span class="fc" id="L122">                        final ExamineManifest mnf = new ExamineManifest(getLog());</span>
+
+<span class="fc" id="L124">                        File jar = new File(proj.getBuild().getDirectory(), proj.getBuild().getFinalName() + &quot;.jar&quot;);</span>
+<span class="fc bfc" id="L125" title="All 2 branches covered.">                        if (!jar.exists()) {</span>
+<span class="fc" id="L126">                            getLog().error(&quot;Skipping &quot; + proj.getId() + &quot;. Cannot find the main artifact in output directory.&quot;);</span>
+<span class="fc" id="L127">                            continue;</span>
+                        }
+<span class="fc" id="L129">                        mnf.setJarFile(jar);</span>
+<span class="fc" id="L130">                        mnf.checkFile();</span>
+
+<span class="fc" id="L132">                        File clusterDir = new File(clusterBuildDir, cluster);</span>
+<span class="fc" id="L133">                        getLog().debug(&quot;Copying &quot; + art.getId() + &quot; to cluster &quot; + cluster);</span>
+<span class="fc" id="L134">                        File modules = new File(clusterDir, &quot;modules&quot;);</span>
+<span class="fc" id="L135">                        modules.mkdirs();</span>
+<span class="fc" id="L136">                        File config = new File(clusterDir, &quot;config&quot;);</span>
+<span class="fc" id="L137">                        File confModules = new File(config, &quot;Modules&quot;);</span>
+<span class="fc" id="L138">                        confModules.mkdirs();</span>
+<span class="fc" id="L139">                        File updateTracting = new File(clusterDir, &quot;update_tracking&quot;);</span>
+<span class="fc" id="L140">                        updateTracting.mkdirs();</span>
+
+<span class="fc" id="L142">                        final String cnb = mnf.getModule();</span>
+<span class="fc" id="L143">                        final String cnbDashed = cnb.replace(&quot;.&quot;, &quot;-&quot;);</span>
+                        //do we need the file in some canotical name pattern for moduleArt?
+<span class="fc" id="L145">                        final File moduleArt = new File(modules, cnbDashed + &quot;.jar&quot;);</span>
+<span class="fc" id="L146">                        final String specVer = mnf.getSpecVersion();</span>
+                        try {
+<span class="fc" id="L148">                            FileUtils.copyFile(jar, moduleArt);</span>
+<span class="fc" id="L149">                            final File moduleConf = new File(confModules, cnbDashed + &quot;.xml&quot;);</span>
+<span class="fc" id="L150">                            FileUtils.copyStreamToFile(() -&gt; new StringInputStream(CreateClusterAppMojo.createBundleConfigFile(cnb, mnf.isBundleAutoload()), &quot;UTF-8&quot;), moduleConf);</span>
+<span class="fc" id="L151">                            FileUtils.copyStreamToFile(() -&gt; new StringInputStream(CreateClusterAppMojo.createBundleUpdateTracking(cnb, moduleArt, moduleConf, specVer), &quot;UTF-8&quot;), new File(updateTracting, cnbDashed + &quot;.xml&quot;));</span>
+<span class="nc" id="L152">                        } catch (IOException exc) {</span>
+<span class="nc" id="L153">                            getLog().error(exc);</span>
+<span class="fc" id="L154">                        }</span>
+
+                    }
+                }
+<span class="fc" id="L158">            }</span>
+            //in 6.1 the rebuilt modules will be cached if the timestamp is not touched.
+<span class="fc" id="L160">            File[] files = clusterBuildDir.listFiles();</span>
+<span class="fc bfc" id="L161" title="All 2 branches covered.">            for (File file : files) {</span>
+<span class="pc bpc" id="L162" title="1 of 2 branches missed.">                if (file.isDirectory()) {</span>
+<span class="fc" id="L163">                    File stamp = new File(file, &quot;.lastModified&quot;);</span>
+<span class="pc bpc" id="L164" title="1 of 2 branches missed.">                    if (!stamp.exists()) {</span>
+                        try {
+<span class="fc" id="L166">                            stamp.createNewFile();</span>
+<span class="nc" id="L167">                        } catch (IOException ex) {</span>
+<span class="nc" id="L168">                            ex.printStackTrace();</span>
+<span class="fc" id="L169">                        }</span>
+                    }
+<span class="fc" id="L171">                    stamp.setLastModified(getOutputTimestampOrNow(project).getTime());</span>
+                }
+            }
+<span class="fc" id="L174">            getLog().info(&quot;Created NetBeans module cluster(s) at &quot; + clusterBuildDir);</span>
+<span class="fc" id="L175">        } else {</span>
+<span class="fc" id="L176">            throw new MojoExecutionException(&quot;This goal only makes sense on reactor projects.&quot;);</span>
+        }
+<span class="fc" id="L178">    }</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

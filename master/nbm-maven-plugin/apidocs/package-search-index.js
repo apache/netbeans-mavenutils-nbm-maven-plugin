@@ -1,0 +1,1 @@
+packageSearchIndex = [{"l":"All Packages","u":"allpackages-index.html"},{"l":"org.apache.netbeans.nbm"},{"l":"org.apache.netbeans.nbm.handlers"},{"l":"org.apache.netbeans.nbm.lifecycle"},{"l":"org.apache.netbeans.nbm.model"},{"l":"org.apache.netbeans.nbm.model.io.xpp3"},{"l":"org.apache.netbeans.utilities.nbm_maven_plugin"}];updateSearchResults();

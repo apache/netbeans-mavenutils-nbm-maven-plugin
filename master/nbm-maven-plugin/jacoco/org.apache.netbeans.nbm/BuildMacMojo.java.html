@@ -1,0 +1,262 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>BuildMacMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">BuildMacMojo.java</span></div><h1>BuildMacMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.LifecyclePhase;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.plugins.annotations.ResolutionScope;
+import org.apache.maven.project.MavenProjectHelper;
+import org.apache.maven.project.ProjectDependenciesResolver;
+import org.codehaus.plexus.archiver.util.DefaultFileSet;
+import org.codehaus.plexus.archiver.zip.ZipArchiver;
+import org.codehaus.plexus.util.FileUtils;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.JarURLConnection;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.codehaus.plexus.archiver.ArchiverException;
+import org.eclipse.aether.RepositorySystem;
+
+import javax.inject.Inject;
+
+/**
+ * Builds a macOS application bundle for Mavenized NetBeans application. &lt;br&gt;
+ * Creates the brandingToken.app macOS Application bundle.
+ *
+ * @author &lt;a href=&quot;mailto:oyarzun@apache.org&quot;&gt;Christian Oyarzun&lt;/a&gt;
+ */
+@Mojo(name = &quot;build-mac&quot;,
+        requiresProject = true,
+        requiresDependencyResolution = ResolutionScope.RUNTIME,
+        threadSafe = true,
+        defaultPhase = LifecyclePhase.PACKAGE)
+public final class BuildMacMojo extends AbstractNbmMojo {
+
+    /**
+     * output directory.
+     */
+    @Parameter(defaultValue = &quot;${project.build.directory}&quot;, required = true)
+    private File outputDirectory;
+    /**
+     * The branding token for the application based on NetBeans platform.
+     */
+    @Parameter(property = &quot;netbeans.branding.token&quot;, required = true)
+    private String brandingToken;
+    /**
+     * Optional macOS icon file (in ICNS format) to use for the application
+     * bundle to replace the default icon from the harness.
+     */
+    @Parameter(property = &quot;netbeans.mac.icon&quot;, required = false)
+    private File macIconFile;
+    /**
+     * Optional macOS Info.plist file to use for the application bundle to
+     * replace the one from the harness.
+     * &lt;p&gt;
+     * ${app.title} is replaced by macAppTitle ${app.name} is replaced by
+     * brandingToken ${app.version} is replaced by project.version
+     */
+    @Parameter(property = &quot;netbeans.mac.info.plist&quot;, required = false)
+    private File macInfoplistFile;
+    /**
+     * Optional macOS native launcher to use for the application bundle to
+     * replace the one from the harness.
+     */
+    @Parameter(property = &quot;netbeans.mac.launcher&quot;, required = false)
+    private File macLauncherFile;
+    /**
+     * Zip the macOS app bundle to brandingToken-macOS.zip
+     */
+    @Parameter(property = &quot;netbeans.mac.zipbundle&quot;, defaultValue = &quot;false&quot;)
+    private boolean macZipBundle;
+    /**
+     * Optional application title to use to replace ${app.title} for value of
+     * CFBundleName in the Info.plist file, otherwise brandingTokin is used.
+     */
+    @Parameter(property = &quot;netbeans.mac.title&quot;, required = false)
+    private String macAppTitle;
+
+    @Inject
+    public BuildMacMojo(RepositorySystem repositorySystem, MavenProjectHelper mavenProjectHelper, ProjectDependenciesResolver projectDependenciesResolver, Artifacts artifacts) {
+<span class="fc" id="L110">        super(repositorySystem, mavenProjectHelper, projectDependenciesResolver, artifacts);</span>
+<span class="fc" id="L111">    }</span>
+
+    @Override
+    public void execute()
+            throws MojoExecutionException, MojoFailureException {
+<span class="fc bfc" id="L116" title="All 2 branches covered.">        if (!&quot;nbm-application&quot;.equals(project.getPackaging())) {</span>
+<span class="fc" id="L117">            throw new MojoExecutionException(</span>
+                    &quot;This goal only makes sense on project with 'nbm-application' packaging.&quot;);
+        }
+
+        try {
+<span class="fc" id="L122">            File bundleDir = new File(outputDirectory, brandingToken + &quot;.app&quot;);</span>
+<span class="fc" id="L123">            bundleDir.mkdirs();</span>
+
+<span class="fc" id="L125">            File contentsDir = new File(bundleDir, &quot;Contents&quot;);</span>
+<span class="fc" id="L126">            contentsDir.mkdirs();</span>
+
+<span class="fc" id="L128">            File resourcesDir = new File(contentsDir, &quot;Resources&quot;);</span>
+<span class="fc" id="L129">            resourcesDir.mkdirs();</span>
+
+<span class="fc" id="L131">            File appDir = new File(resourcesDir, brandingToken);</span>
+<span class="fc" id="L132">            appDir.mkdirs();</span>
+
+<span class="fc" id="L134">            File macOSDir = new File(contentsDir, &quot;MacOS&quot;);</span>
+<span class="fc" id="L135">            macOSDir.mkdirs();</span>
+
+<span class="fc" id="L137">            File app = new File(outputDirectory, brandingToken);</span>
+<span class="fc" id="L138">            FileUtils.copyDirectoryStructure(app, appDir);</span>
+
+            // delete windows executables
+<span class="fc" id="L141">            Files.delete(appDir.toPath().resolve(&quot;bin/&quot; + brandingToken + &quot;.exe&quot;));</span>
+<span class="fc" id="L142">            Files.delete(appDir.toPath().resolve(&quot;bin/&quot; + brandingToken + &quot;64.exe&quot;));</span>
+
+<span class="fc" id="L144">            copyIcon(resourcesDir);</span>
+
+<span class="fc" id="L146">            copyInfoPlist(contentsDir);</span>
+
+<span class="fc" id="L148">            copyLauncher(macOSDir);</span>
+
+<span class="pc bpc" id="L150" title="1 of 2 branches missed.">            if (macZipBundle) {</span>
+<span class="nc" id="L151">                DefaultFileSet fileset = new DefaultFileSet(outputDirectory);</span>
+<span class="nc" id="L152">                fileset.setIncludes(new String[]{bundleDir.getName(), bundleDir.getName() + &quot;/**&quot;});</span>
+
+<span class="nc" id="L154">                ZipArchiver archiver = new ZipArchiver();</span>
+<span class="nc" id="L155">                archiver.addFileSet(fileset);</span>
+
+<span class="nc" id="L157">                File zipFile = new File(outputDirectory, brandingToken + &quot;-macOS.zip&quot;);</span>
+<span class="nc" id="L158">                archiver.setDestFile(zipFile);</span>
+
+<span class="nc" id="L160">                archiver.createArchive();</span>
+            }
+
+<span class="nc" id="L163">        } catch (IOException | MojoExecutionException | ArchiverException ex) {</span>
+<span class="nc" id="L164">            throw new MojoExecutionException(&quot;Build macOS application bundle failed: &quot; + ex, ex);</span>
+<span class="fc" id="L165">        }</span>
+<span class="fc" id="L166">    }</span>
+
+    void copyInfoPlist(File contentsDir) throws IOException, MojoExecutionException {
+<span class="fc" id="L169">        Path infoplist = contentsDir.toPath().resolve(&quot;Info.plist&quot;);</span>
+<span class="pc bpc" id="L170" title="1 of 2 branches missed.">        if (macAppTitle == null) {</span>
+<span class="fc" id="L171">            macAppTitle = brandingToken;</span>
+        }
+
+<span class="pc bpc" id="L174" title="1 of 2 branches missed.">        if (macInfoplistFile != null) {</span>
+<span class="nc" id="L175">            try (Stream&lt;String&gt; lines = Files.lines(macInfoplistFile.toPath())) {</span>
+<span class="nc" id="L176">                String infoPListString = lines.map(s -&gt; s.replace(&quot;${app.title}&quot;, macAppTitle))</span>
+<span class="nc" id="L177">                        .map(s -&gt; s.replace(&quot;${app.name}&quot;, brandingToken))</span>
+<span class="nc" id="L178">                        .map(s -&gt; s.replace(&quot;${app.version}&quot;, project.getVersion()))</span>
+<span class="nc" id="L179">                        .collect(Collectors.joining(&quot;\n&quot;));</span>
+
+<span class="nc" id="L181">                Files.write(infoplist, infoPListString.getBytes());</span>
+            }
+        } else {
+<span class="fc" id="L184">            URL harnessResource = getClass().getClassLoader().getResource(&quot;harness&quot;);</span>
+<span class="fc" id="L185">            JarURLConnection jarConnection = (JarURLConnection) harnessResource.openConnection();</span>
+<span class="fc" id="L186">            JarFile jarFile = jarConnection.getJarFile();</span>
+
+<span class="fc" id="L188">            JarEntry entry = jarFile.getJarEntry(&quot;harness/etc/Info.plist&quot;);</span>
+
+<span class="pc bpc" id="L190" title="1 of 2 branches missed.">            if (entry == null) {</span>
+<span class="nc" id="L191">                throw new MojoExecutionException(&quot;macOS Info.plist not found in harness&quot;</span>
+                        + &quot; or via macInfoplistFile parameter&quot;);
+            }
+
+<span class="fc" id="L195">            try (BufferedReader reader</span>
+<span class="fc" id="L196">                    = new BufferedReader(new InputStreamReader(jarFile.getInputStream(entry)))) {</span>
+<span class="fc" id="L197">                String infoPListString = reader.lines()</span>
+<span class="fc" id="L198">                        .map(s -&gt; s.replace(&quot;${app.title}&quot;, macAppTitle))</span>
+<span class="fc" id="L199">                        .map(s -&gt; s.replace(&quot;${app.name}&quot;, brandingToken))</span>
+<span class="fc" id="L200">                        .map(s -&gt; s.replace(&quot;${app.version}&quot;, project.getVersion()))</span>
+<span class="fc" id="L201">                        .collect(Collectors.joining(&quot;\n&quot;));</span>
+
+<span class="fc" id="L203">                Files.write(infoplist, infoPListString.getBytes());</span>
+            }
+
+        }
+
+<span class="fc" id="L208">    }</span>
+
+    void copyIcon(File resourcesDir) throws IOException, MojoExecutionException {
+<span class="fc" id="L211">        Path icnsPath = resourcesDir.toPath().resolve(brandingToken + &quot;.icns&quot;);</span>
+
+<span class="pc bpc" id="L213" title="1 of 2 branches missed.">        if (macIconFile != null) {</span>
+<span class="nc" id="L214">            FileUtils.copyFile(macIconFile, icnsPath.toFile());</span>
+        } else {
+<span class="fc" id="L216">            URL harnessResource = getClass().getClassLoader().getResource(&quot;harness&quot;);</span>
+<span class="fc" id="L217">            JarURLConnection jarConnection = (JarURLConnection) harnessResource.openConnection();</span>
+<span class="fc" id="L218">            JarFile jarFile = jarConnection.getJarFile();</span>
+
+<span class="fc" id="L220">            JarEntry entry = jarFile.getJarEntry(&quot;harness/etc/applicationIcon.icns&quot;);</span>
+
+<span class="pc bpc" id="L222" title="1 of 2 branches missed.">            if (entry == null) {</span>
+<span class="nc" id="L223">                throw new MojoExecutionException(&quot;macOS icon not found in harness or via macIconFile parameter&quot;);</span>
+            }
+
+<span class="fc" id="L226">            try (InputStream entryInputStream = jarFile.getInputStream(entry)) {</span>
+<span class="fc" id="L227">                Files.copy(entryInputStream, icnsPath, StandardCopyOption.REPLACE_EXISTING);</span>
+            }
+
+<span class="fc" id="L230">            getLog().info(&quot;macOS icon not provided with macIconFile, using default icon.&quot;);</span>
+        }
+<span class="fc" id="L232">    }</span>
+
+    void copyLauncher(File macOSDir) throws IOException, MojoExecutionException {
+<span class="fc" id="L235">        Path launcherPath = macOSDir.toPath().resolve(brandingToken);</span>
+
+<span class="pc bpc" id="L237" title="1 of 2 branches missed.">        if (macLauncherFile != null) {</span>
+<span class="fc" id="L238">            FileUtils.copyFile(macLauncherFile, launcherPath.toFile());</span>
+        } else {
+<span class="nc" id="L240">            URL harnessResource = getClass().getClassLoader().getResource(&quot;harness&quot;);</span>
+<span class="nc" id="L241">            JarURLConnection jarConnection = (JarURLConnection) harnessResource.openConnection();</span>
+<span class="nc" id="L242">            JarFile jarFile = jarConnection.getJarFile();</span>
+
+<span class="nc" id="L244">            JarEntry entry = jarFile.getJarEntry(&quot;harness/launchers/app-macOS&quot;);</span>
+
+<span class="nc bnc" id="L246" title="All 2 branches missed.">            if (entry == null) {</span>
+<span class="nc" id="L247">                throw new MojoExecutionException(&quot;macOS launcher not found in harness&quot;</span>
+                        + &quot; or via macLauncherFile parameter&quot;);
+
+            }
+
+<span class="nc" id="L252">            try (InputStream entryInputStream = jarFile.getInputStream(entry)) {</span>
+<span class="nc" id="L253">                Files.copy(entryInputStream, launcherPath, StandardCopyOption.REPLACE_EXISTING);</span>
+            }
+
+        }
+
+<span class="fc" id="L258">        launcherPath.toFile().setExecutable(true);</span>
+<span class="fc" id="L259">    }</span>
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

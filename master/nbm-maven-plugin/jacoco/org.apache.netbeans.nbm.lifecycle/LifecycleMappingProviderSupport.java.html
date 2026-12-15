@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>LifecycleMappingProviderSupport.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm.lifecycle</a> &gt; <span class="el_source">LifecycleMappingProviderSupport.java</span></div><h1>LifecycleMappingProviderSupport.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm.lifecycle;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import javax.inject.Provider;
+import org.apache.maven.lifecycle.mapping.Lifecycle;
+import org.apache.maven.lifecycle.mapping.LifecycleMapping;
+import org.apache.maven.lifecycle.mapping.LifecyclePhase;
+
+public abstract class LifecycleMappingProviderSupport implements Provider&lt;LifecycleMapping&gt; {
+
+    private static final String DEFAULT_LIFECYCLE_KEY = &quot;default&quot;;
+
+    private final Lifecycle defaultLifecycle;
+    private final LifecycleMapping lifecycleMapping;
+
+<span class="nc" id="L42">    public LifecycleMappingProviderSupport() {</span>
+<span class="nc" id="L43">        this.defaultLifecycle = new Lifecycle();</span>
+<span class="nc" id="L44">        this.defaultLifecycle.setId(DEFAULT_LIFECYCLE_KEY);</span>
+<span class="nc" id="L45">        this.defaultLifecycle.setLifecyclePhases(loadMapping());</span>
+
+<span class="nc" id="L47">        this.lifecycleMapping = new LifecycleMapping() {</span>
+            @Override
+            public Map&lt;String, Lifecycle&gt; getLifecycles() {
+<span class="nc" id="L50">                return Collections.singletonMap(DEFAULT_LIFECYCLE_KEY, defaultLifecycle);</span>
+            }
+
+            @Override
+            public List&lt;String&gt; getOptionalMojos(String lifecycle) {
+<span class="nc" id="L55">                return null;</span>
+            }
+
+            @Override
+            public Map&lt;String, String&gt; getPhases(String lifecycle) {
+<span class="nc bnc" id="L60" title="All 2 branches missed.">                if (DEFAULT_LIFECYCLE_KEY.equals(lifecycle)) {</span>
+<span class="nc" id="L61">                    return defaultLifecycle.getPhases();</span>
+                } else {
+<span class="nc" id="L63">                    return null;</span>
+                }
+            }
+        };
+<span class="nc" id="L67">    }</span>
+
+    private Map&lt;String, LifecyclePhase&gt; loadMapping() {
+<span class="nc" id="L70">        Properties properties = new Properties();</span>
+<span class="nc" id="L71">        try (InputStream inputStream = getClass().getResourceAsStream(getClass().getSimpleName() + &quot;.properties&quot;)) {</span>
+<span class="nc" id="L72">            properties.load(inputStream);</span>
+<span class="nc" id="L73">        } catch (IOException e) {</span>
+<span class="nc" id="L74">            throw new UncheckedIOException(e);</span>
+<span class="nc" id="L75">        }</span>
+<span class="nc" id="L76">        HashMap&lt;String, LifecyclePhase&gt; result = new HashMap&lt;&gt;();</span>
+<span class="nc bnc" id="L77" title="All 2 branches missed.">        for (String phase : properties.stringPropertyNames()) {</span>
+<span class="nc" id="L78">            result.put(phase, new LifecyclePhase(properties.getProperty(phase)));</span>
+<span class="nc" id="L79">        }</span>
+<span class="nc" id="L80">        return result;</span>
+    }
+
+    @Override
+    public LifecycleMapping get() {
+<span class="nc" id="L85">        return lifecycleMapping;</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>

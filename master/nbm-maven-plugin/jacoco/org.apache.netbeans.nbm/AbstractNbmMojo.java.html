@@ -1,0 +1,364 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AbstractNbmMojo.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">Apache NetBeans Maven Utilities - NBM Maven Plugin</a> &gt; <a href="index.source.html" class="el_package">org.apache.netbeans.nbm</a> &gt; <span class="el_source">AbstractNbmMojo.java</span></div><h1>AbstractNbmMojo.java</h1><pre class="source lang-java linenums">package org.apache.netbeans.nbm;
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * &quot;License&quot;); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * &quot;AS IS&quot; BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+import java.io.File;
+import java.io.FileReader;
+import java.io.IOException;
+import java.io.Reader;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.apache.maven.RepositoryUtils;
+import org.apache.maven.archiver.MavenArchiver;
+import org.apache.maven.execution.MavenSession;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.logging.Log;
+import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.project.DefaultDependencyResolutionRequest;
+import org.apache.maven.project.DependencyResolutionException;
+import org.apache.maven.project.DependencyResolutionResult;
+import org.apache.maven.project.MavenProject;
+import org.apache.maven.project.MavenProjectHelper;
+import org.apache.maven.project.ProjectDependenciesResolver;
+import org.apache.netbeans.nbm.handlers.NbmFileArtifactHandler;
+import org.apache.netbeans.nbm.model.Dependency;
+import org.apache.netbeans.nbm.model.NetBeansModule;
+import org.apache.netbeans.nbm.model.io.xpp3.NetBeansModuleXpp3Reader;
+import org.apache.netbeans.nbm.utils.AbstractNetbeansMojo;
+import org.apache.netbeans.nbm.utils.ExamineManifest;
+import org.codehaus.plexus.util.xml.pull.XmlPullParserException;
+import org.eclipse.aether.RepositorySystem;
+import org.eclipse.aether.artifact.Artifact;
+import org.eclipse.aether.artifact.ArtifactType;
+import org.eclipse.aether.artifact.DefaultArtifact;
+import org.eclipse.aether.graph.DependencyNode;
+import org.eclipse.aether.resolution.ArtifactRequest;
+import org.eclipse.aether.resolution.ArtifactResolutionException;
+import org.eclipse.aether.util.artifact.JavaScopes;
+import org.eclipse.aether.util.filter.ScopeDependencyFilter;
+
+public abstract class AbstractNbmMojo extends AbstractNetbeansMojo {
+    @Parameter(defaultValue = &quot;${session}&quot;, required = true, readonly = true)
+    protected MavenSession session;
+    @Parameter(defaultValue = &quot;${project}&quot;, required = true, readonly = true)
+    protected MavenProject project;
+
+    protected final RepositorySystem repositorySystem;
+    protected final MavenProjectHelper mavenProjectHelper;
+    protected final ProjectDependenciesResolver projectDependenciesResolver;
+    protected final Artifacts artifacts;
+
+<span class="fc" id="L76">    public AbstractNbmMojo(RepositorySystem repositorySystem, MavenProjectHelper mavenProjectHelper, ProjectDependenciesResolver projectDependenciesResolver, Artifacts artifacts) {</span>
+<span class="fc" id="L77">        this.repositorySystem = repositorySystem;</span>
+<span class="fc" id="L78">        this.mavenProjectHelper = mavenProjectHelper;</span>
+<span class="fc" id="L79">        this.projectDependenciesResolver = projectDependenciesResolver;</span>
+<span class="fc" id="L80">        this.artifacts = artifacts;</span>
+<span class="fc" id="L81">    }</span>
+
+    static Dependency resolveNetBeansDependency(Artifacts artifacts, Artifact artifact, List&lt;Dependency&gt; deps, ExamineManifest manifest, Log log) {
+<span class="fc" id="L84">        String artId = artifact.getArtifactId();</span>
+<span class="fc" id="L85">        String grId = artifact.getGroupId();</span>
+<span class="fc" id="L86">        String id = grId + &quot;:&quot; + artId;</span>
+<span class="fc bfc" id="L87" title="All 2 branches covered.">        for (Dependency dep : deps) {</span>
+<span class="pc bpc" id="L88" title="1 of 2 branches missed.">            if (id.equals(dep.getId())) {</span>
+<span class="fc bfc" id="L89" title="All 2 branches covered.">                if (manifest.isNetBeansModule()) {</span>
+<span class="fc" id="L90">                    return dep;</span>
+                } else {
+<span class="fc bfc" id="L92" title="All 2 branches covered.">                    if (dep.getExplicitValue() != null) {</span>
+<span class="fc" id="L93">                        return dep;</span>
+                    }
+<span class="fc" id="L95">                    log.warn(id + &quot; declared as module dependency in descriptor, but not a NetBeans module&quot;);</span>
+<span class="fc" id="L96">                    return null;</span>
+                }
+            }
+<span class="nc" id="L99">        }</span>
+<span class="fc bfc" id="L100" title="All 2 branches covered.">        if (&quot;nbm&quot;.equals(artifacts.getArtifactType(artifact).getId())) {</span>
+<span class="fc" id="L101">            Dependency dep = new Dependency();</span>
+<span class="fc" id="L102">            dep.setId(id);</span>
+<span class="fc" id="L103">            dep.setType(&quot;spec&quot;);</span>
+<span class="fc" id="L104">            log.debug(&quot;Adding nbm module dependency - &quot; + id);</span>
+<span class="fc" id="L105">            return dep;</span>
+        }
+<span class="fc bfc" id="L107" title="All 2 branches covered.">        if (manifest.isNetBeansModule()) {</span>
+<span class="fc" id="L108">            Dependency dep = new Dependency();</span>
+<span class="fc" id="L109">            dep.setId(id);</span>
+<span class="fc" id="L110">            dep.setType(&quot;spec&quot;);</span>
+<span class="fc" id="L111">            log.debug(&quot;Adding direct NetBeans module dependency - &quot; + id);</span>
+<span class="fc" id="L112">            return dep;</span>
+        }
+<span class="fc" id="L114">        return null;</span>
+    }
+
+    protected final NetBeansModule readModuleDescriptor(File descriptor) throws MojoExecutionException {
+<span class="nc bnc" id="L118" title="All 2 branches missed.">        if (descriptor == null) {</span>
+<span class="nc" id="L119">            throw new MojoExecutionException(&quot;The module descriptor has to be configured.&quot;);</span>
+        }
+<span class="nc bnc" id="L121" title="All 2 branches missed.">        if (!descriptor.exists()) {</span>
+<span class="nc" id="L122">            throw new MojoExecutionException(&quot;The module descriptor is missing: '&quot; + descriptor + &quot;'.&quot;);</span>
+        }
+<span class="nc" id="L124">        try (Reader r = new FileReader(descriptor)) {</span>
+<span class="nc" id="L125">            NetBeansModuleXpp3Reader reader = new NetBeansModuleXpp3Reader();</span>
+<span class="nc" id="L126">            return reader.read(r);</span>
+<span class="nc" id="L127">        } catch (IOException | XmlPullParserException exc) {</span>
+<span class="nc" id="L128">            throw new MojoExecutionException(&quot;Error while reading module descriptor '&quot; + descriptor + &quot;'.&quot;, exc);</span>
+        }
+    }
+
+    protected final NetBeansModule createDefaultDescriptor(MavenProject project, boolean log) {
+<span class="pc bpc" id="L133" title="1 of 2 branches missed.">        if (log) {</span>
+<span class="nc" id="L134">            getLog().info(&quot;No Module Descriptor defined, trying to fallback to generated values:&quot;);</span>
+        }
+<span class="fc" id="L136">        return new NetBeansModule();</span>
+    }
+
+    static List&lt;Artifact&gt; getLibraryArtifacts(Artifacts artifacts, DependencyNode treeRoot, NetBeansModule module,
+                                              Collection&lt;Artifact&gt; runtimeArtifacts,
+                                              Map&lt;Artifact, ExamineManifest&gt; examinerCache, Log log,
+                                              boolean useOsgiDependencies) throws MojoExecutionException {
+<span class="fc" id="L143">        List&lt;Artifact&gt; include = new ArrayList&lt;&gt;();</span>
+<span class="pc bpc" id="L144" title="1 of 2 branches missed.">        if (module != null) {</span>
+<span class="fc" id="L145">            List&lt;String&gt; librList = new ArrayList&lt;&gt;();</span>
+<span class="pc bpc" id="L146" title="1 of 2 branches missed.">            if (module.getLibraries() != null) {</span>
+<span class="fc" id="L147">                librList.addAll(module.getLibraries());</span>
+            }
+<span class="fc" id="L149">            CollectLibrariesNodeVisitor visitor = new CollectLibrariesNodeVisitor(artifacts, librList,</span>
+                    new ArrayList&lt;&gt;(runtimeArtifacts), examinerCache, log,
+                    treeRoot, useOsgiDependencies);
+<span class="fc" id="L152">            treeRoot.accept(visitor);</span>
+<span class="fc" id="L153">            include.addAll(visitor.getArtifacts());</span>
+        }
+<span class="fc" id="L155">        return include;</span>
+    }
+
+    protected List&lt;ModuleWrapper&gt; getModuleDependencyArtifacts(DependencyNode treeRoot, NetBeansModule module,
+            Dependency[] customDependencies, MavenProject project,
+            Map&lt;Artifact, ExamineManifest&gt; examinerCache,
+            List&lt;Artifact&gt; libraryArtifacts, Log log,
+            boolean useOsgiDependencies)
+            throws MojoExecutionException {
+<span class="nc" id="L164">        List&lt;Dependency&gt; deps = new ArrayList&lt;&gt;();</span>
+<span class="nc bnc" id="L165" title="All 2 branches missed.">        if (customDependencies != null) {</span>
+<span class="nc" id="L166">            deps.addAll(Arrays.asList(customDependencies));</span>
+        }
+<span class="nc bnc" id="L168" title="All 4 branches missed.">        if (module != null &amp;&amp; !module.getDependencies().isEmpty()) {</span>
+<span class="nc" id="L169">            log.warn(&quot;dependencies in module descriptor are deprecated, use the plugin's parameter moduleDependencies&quot;);</span>
+
+            //we need to make sure a dependency is not twice there, module deps override the config
+            //(as is the case with other configurations)
+<span class="nc bnc" id="L173" title="All 2 branches missed.">            for (Dependency d : module.getDependencies()) {</span>
+<span class="nc" id="L174">                Dependency found = null;</span>
+<span class="nc bnc" id="L175" title="All 2 branches missed.">                for (Dependency d2 : deps) {</span>
+<span class="nc bnc" id="L176" title="All 2 branches missed.">                    if (d2.getId().equals(d.getId())) {</span>
+<span class="nc" id="L177">                        found = d2;</span>
+<span class="nc" id="L178">                        break;</span>
+                    }
+<span class="nc" id="L180">                }</span>
+<span class="nc bnc" id="L181" title="All 2 branches missed.">                if (found != null) {</span>
+<span class="nc" id="L182">                    deps.remove(found);</span>
+                }
+<span class="nc" id="L184">                deps.add(d);</span>
+<span class="nc" id="L185">            }</span>
+        }
+<span class="nc" id="L187">        List&lt;ModuleWrapper&gt; include = new ArrayList&lt;&gt;();</span>
+
+        // we get compile DIRECT dependencies only (to not have to discard below transitive deps)
+<span class="nc" id="L190">        Set&lt;String&gt; compileScopes = new HashSet&lt;&gt;(Arrays.asList(JavaScopes.COMPILE, JavaScopes.PROVIDED, JavaScopes.SYSTEM));</span>
+<span class="nc" id="L191">        Collection&lt;Artifact&gt; dependencyArtifacts= RepositoryUtils.toArtifacts(MavenInfraUtils.getDependencyArtifacts(project).stream()</span>
+<span class="nc" id="L192">                .filter(a -&gt; a.getArtifactHandler().isAddedToClasspath())</span>
+<span class="nc" id="L193">                .filter(a -&gt; compileScopes.contains(a.getScope()))</span>
+<span class="nc" id="L194">                .collect(Collectors.toList()));</span>
+<span class="nc bnc" id="L195" title="All 2 branches missed.">        for (Artifact artifact : dependencyArtifacts) {</span>
+<span class="nc bnc" id="L196" title="All 2 branches missed.">            if (libraryArtifacts.contains(artifact)) {</span>
+<span class="nc" id="L197">                continue;</span>
+            }
+<span class="nc" id="L199">            ExamineManifest depExaminator = examinerCache.get(artifact);</span>
+<span class="nc bnc" id="L200" title="All 2 branches missed.">            if (depExaminator == null) {</span>
+<span class="nc" id="L201">                depExaminator = new ExamineManifest(log);</span>
+<span class="nc" id="L202">                depExaminator.setArtifactFile(artifact.getFile());</span>
+<span class="nc" id="L203">                depExaminator.checkFile();</span>
+<span class="nc" id="L204">                examinerCache.put(artifact, depExaminator);</span>
+            }
+<span class="nc" id="L206">            Dependency dep = resolveNetBeansDependency(artifacts, artifact, deps, depExaminator, log);</span>
+<span class="nc bnc" id="L207" title="All 2 branches missed.">            if (dep != null) {</span>
+<span class="nc" id="L208">                ModuleWrapper wr = new ModuleWrapper();</span>
+<span class="nc" id="L209">                wr.dependency = dep;</span>
+<span class="nc" id="L210">                wr.artifact = artifact;</span>
+<span class="nc" id="L211">                wr.transitive = false;</span>
+<span class="nc" id="L212">                include.add(wr);</span>
+<span class="nc" id="L213">            } else {</span>
+<span class="nc bnc" id="L214" title="All 4 branches missed.">                if (useOsgiDependencies &amp;&amp; depExaminator.isOsgiBundle()) {</span>
+<span class="nc" id="L215">                    ModuleWrapper wr = new ModuleWrapper();</span>
+<span class="nc" id="L216">                    wr.osgi = true;</span>
+<span class="nc" id="L217">                    String id = artifact.getGroupId() + &quot;:&quot; + artifact.getArtifactId();</span>
+<span class="nc bnc" id="L218" title="All 2 branches missed.">                    for (Dependency depe : deps) {</span>
+<span class="nc bnc" id="L219" title="All 2 branches missed.">                        if (id.equals(depe.getId())) {</span>
+<span class="nc" id="L220">                            wr.dependency = depe;</span>
+                        }
+<span class="nc" id="L222">                    }</span>
+<span class="nc" id="L223">                    boolean print = false;</span>
+<span class="nc bnc" id="L224" title="All 2 branches missed.">                    if (wr.dependency == null) {</span>
+<span class="nc" id="L225">                        Dependency depe = new Dependency();</span>
+<span class="nc" id="L226">                        depe.setId(id);</span>
+<span class="nc" id="L227">                        depe.setType(&quot;spec&quot;);</span>
+<span class="nc" id="L228">                        wr.dependency = depe;</span>
+<span class="nc" id="L229">                        print = true;</span>
+                    }
+
+<span class="nc" id="L232">                    wr.artifact = artifact;</span>
+<span class="nc" id="L233">                    wr.transitive = false;</span>
+<span class="nc bnc" id="L234" title="All 2 branches missed.">                    if (print) {</span>
+<span class="nc" id="L235">                        log.info(&quot;Adding OSGi bundle dependency - &quot; + id);</span>
+                    }
+<span class="nc" id="L237">                    include.add(wr);</span>
+                }
+            }
+<span class="nc" id="L240">        }</span>
+<span class="nc" id="L241">        return include;</span>
+    }
+
+<span class="nc" id="L244">    public static class ModuleWrapper {</span>
+        Dependency dependency;
+        Artifact artifact;
+<span class="nc" id="L247">        boolean transitive = true;</span>
+<span class="nc" id="L248">        boolean osgi = false;</span>
+    }
+
+    protected DependencyNode createDependencyTree(MavenProject project, boolean includeRuntime) throws MojoExecutionException {
+<span class="nc" id="L252">        DefaultDependencyResolutionRequest request = new DefaultDependencyResolutionRequest(project, session.getRepositorySession());</span>
+<span class="nc bnc" id="L253" title="All 2 branches missed.">        if (includeRuntime) {</span>
+<span class="nc" id="L254">            request.setResolutionFilter(new ScopeDependencyFilter(JavaScopes.TEST));</span>
+        } else {
+<span class="nc" id="L256">            request.setResolutionFilter(new ScopeDependencyFilter(JavaScopes.RUNTIME, JavaScopes.TEST));</span>
+        }
+
+        try {
+<span class="nc" id="L260">            DependencyResolutionResult result = projectDependenciesResolver.resolve(request);</span>
+<span class="nc" id="L261">            return result.getDependencyGraph();</span>
+<span class="nc" id="L262">        } catch (DependencyResolutionException exception) {</span>
+<span class="nc" id="L263">            throw new MojoExecutionException(&quot;Cannot build project dependency tree&quot;, exception);</span>
+        }
+
+    }
+
+    protected final ArtifactResult turnJarToNbmFile(Artifact art, MavenProject project)
+            throws MojoExecutionException {
+<span class="pc bpc" id="L270" title="3 of 4 branches missed.">        if (&quot;jar&quot;.equals(artifacts.getArtifactType(art).getId()) || &quot;nbm&quot;.equals(artifacts.getArtifactType(art).getId())) {</span>
+            //TODO, it would be nice to have a check to see if the
+            // &quot;to-be-created&quot; module nbm artifact is actually already in the
+            // list of dependencies (as &quot;nbm-file&quot;) or not..
+            // that would be a timesaver
+<span class="fc" id="L275">            ExamineManifest mnf = new ExamineManifest(getLog());</span>
+<span class="fc" id="L276">            File jar = art.getFile();</span>
+<span class="pc bpc" id="L277" title="1 of 2 branches missed.">            if (!jar.isFile()) {</span>
+                //MNBMODULE-210 with recent CoS changes in netbeans (7.4) jar will be file as we link open projects in
+                // the build via WorkspaceReader.
+                // That's fine here, as all we need is to know if project is osgi or nbm module.
+                // the nbm file has to be in local repository though.
+<span class="nc" id="L282">                String path = artifacts.pathOf(art);</span>
+<span class="nc" id="L283">                File jar2 = new File(session.getRepositorySession().getLocalRepository().getBasedir(), path.replace(&quot;/&quot;, File.separator));</span>
+<span class="nc" id="L284">                File manifest = new File(jar, &quot;META-INF/MANIFEST.MF&quot;);</span>
+
+<span class="nc bnc" id="L286" title="All 4 branches missed.">                if (!jar2.isFile() || !manifest.isFile()) {</span>
+<span class="nc" id="L287">                    getLog().warn(&quot;MNBMODULE-131: need to at least run install phase on &quot; + jar2);</span>
+<span class="nc" id="L288">                    return new ArtifactResult(null, null);</span>
+                }
+<span class="nc" id="L290">                mnf.setManifestFile(manifest);</span>
+<span class="nc" id="L291">            } else {</span>
+<span class="fc" id="L292">                mnf.setJarFile(jar);</span>
+            }
+<span class="fc" id="L294">            mnf.checkFile();</span>
+<span class="pc bpc" id="L295" title="1 of 2 branches missed.">            if (mnf.isNetBeansModule()) {</span>
+<span class="fc" id="L296">                ArtifactType type = artifacts.getArtifactType(NbmFileArtifactHandler.NAME);</span>
+<span class="fc" id="L297">                HashMap&lt;String, String&gt; props = new HashMap&lt;&gt;(art.getProperties());</span>
+<span class="fc" id="L298">                props.putAll(type.getProperties());</span>
+<span class="fc" id="L299">                Artifact nbmArt = new DefaultArtifact(art.getGroupId(), art.getArtifactId(), art.getClassifier(), type.getExtension(), art.getVersion(), props, type);</span>
+                try {
+<span class="fc" id="L301">                    ArtifactRequest request = new ArtifactRequest(nbmArt, project.getRemoteProjectRepositories(), &quot;nbm&quot;);</span>
+<span class="nc" id="L302">                    org.eclipse.aether.resolution.ArtifactResult result = repositorySystem.resolveArtifact(session.getRepositorySession(), request);</span>
+<span class="nc" id="L303">                    nbmArt = result.getArtifact();</span>
+<span class="fc" id="L304">                } catch (ArtifactResolutionException ex) {</span>
+                    //shall we check before actually resolving from repos?
+<span class="fc" id="L306">                    nbmArt = checkReactor(art, nbmArt);</span>
+<span class="pc bpc" id="L307" title="1 of 2 branches missed.">                    if (nbmArt.getFile() == null) {</span>
+<span class="fc" id="L308">                        throw new MojoExecutionException(&quot;Failed to retrieve the nbm file from repository&quot;, ex);</span>
+                    }
+<span class="nc" id="L310">                }</span>
+<span class="nc" id="L311">                return new ArtifactResult(nbmArt, mnf);</span>
+            }
+<span class="nc bnc" id="L313" title="All 2 branches missed.">            if (mnf.isOsgiBundle()) {</span>
+<span class="nc" id="L314">                return new ArtifactResult(null, mnf);</span>
+            }
+        }
+<span class="nc" id="L317">        return new ArtifactResult(null, null);</span>
+    }
+
+    protected static final class ArtifactResult {
+        private final Artifact converted;
+        private final ExamineManifest manifest;
+
+<span class="nc" id="L324">        ArtifactResult(Artifact conv, ExamineManifest manifest) {</span>
+<span class="nc" id="L325">            converted = conv;</span>
+<span class="nc" id="L326">            this.manifest = manifest;</span>
+<span class="nc" id="L327">        }</span>
+
+        boolean hasConvertedArtifact() {
+<span class="nc bnc" id="L330" title="All 2 branches missed.">            return converted != null;</span>
+        }
+
+        Artifact getConvertedArtifact() {
+<span class="nc" id="L334">            return converted;</span>
+        }
+
+        public boolean isOSGiBundle() {
+<span class="nc bnc" id="L338" title="All 4 branches missed.">            return manifest != null &amp;&amp; manifest.isOsgiBundle();</span>
+        }
+
+        public ExamineManifest getExaminedManifest() {
+<span class="nc" id="L342">            return manifest;</span>
+        }
+    }
+
+    private Artifact checkReactor(Artifact art, Artifact nbmArt) {
+<span class="pc bpc" id="L347" title="1 of 2 branches missed.">        if (art.getFile().getName().endsWith(&quot;.jar&quot;)) {</span>
+<span class="nc" id="L348">            String name = art.getFile().getName();</span>
+<span class="nc" id="L349">            name = name.substring(0, name.length() - &quot;.jar&quot;.length()) + &quot;.nbm&quot;;</span>
+<span class="nc" id="L350">            File fl = new File(art.getFile().getParentFile(), name);</span>
+<span class="nc bnc" id="L351" title="All 2 branches missed.">            if (fl.exists()) {</span>
+<span class="nc" id="L352">                nbmArt = nbmArt.setFile(fl); // is resolved by having file set</span>
+            }
+        }
+<span class="fc" id="L355">        return nbmArt;</span>
+    }
+
+    protected static Date getOutputTimestampOrNow(MavenProject project) {
+<span class="fc" id="L359">        return MavenArchiver.parseBuildOutputTimestamp(project.getProperties().getProperty(&quot;project.build.outputTimestamp&quot;))</span>
+<span class="fc" id="L360">                .map(Date::from)</span>
+<span class="fc" id="L361">                .orElseGet(Date::new);</span>
+    }
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.16.202610240946</span></div></body></html>
