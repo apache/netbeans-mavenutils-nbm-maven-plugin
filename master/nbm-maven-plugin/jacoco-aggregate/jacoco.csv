@@ -21,7 +21,7 @@ Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbean
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ParseProjectXml.TestDep,245,0,40,0,57,0,26,0,6,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,UpdateTracking.Module,25,58,3,1,6,16,4,7,2,7
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ConvertClusterPath,271,0,44,0,61,0,28,0,6,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,XMLUtil,342,141,70,12,80,37,44,10,6,6
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,XMLUtil,342,145,70,12,80,38,44,10,6,6
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ShorterPaths.Replacement,31,0,2,0,8,0,6,0,5,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeNBM.ExternalPackage,34,0,0,0,13,0,5,0,5,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeOSGi.Info,23,0,0,0,5,0,1,0,1,0
@@ -39,7 +39,7 @@ Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbean
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,JUnitReportWriter,184,0,14,0,42,0,8,0,1,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,AutoUpdateCatalogParser.ELEMENTS,81,0,0,0,7,0,2,0,2,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ParseManifest,86,0,8,0,24,0,9,0,5,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeNBM.new EntityResolver() {...},11,44,2,2,2,8,2,2,0,2
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeNBM.new EntityResolver() {...},11,51,2,2,2,9,2,2,0,2
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,AutoUpdate.new DefaultHandler() {...},97,0,12,0,19,0,9,0,3,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ParseProjectXml.TestType,38,0,0,0,16,0,11,0,11,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,JNLPUpdateManifestStartup,488,0,36,0,133,0,36,0,18,0
