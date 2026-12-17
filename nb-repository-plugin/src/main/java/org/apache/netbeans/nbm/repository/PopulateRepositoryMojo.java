@@ -61,7 +61,6 @@ import org.apache.tools.ant.Project;
 import org.apache.tools.ant.taskdefs.Input;
 import org.apache.tools.ant.taskdefs.PathConvert;
 import org.apache.tools.ant.types.FileSet;
-import org.codehaus.plexus.util.IOUtil;
 import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.RequestTrace;
 import org.eclipse.aether.artifact.Artifact;
@@ -876,8 +875,8 @@ public class PopulateRepositoryMojo extends AbstractNetbeansMojo {
             List<String> content512 = Files.readAllLines(externallist.toPath());
             MessageDigest shaDig = MessageDigest.getInstance("SHA1");
 
-            try (InputStream is = new FileInputStream(f); OutputStream os = new DigestOutputStream(new NullOutputStream(), shaDig);) {
-                IOUtil.copy(is, os);
+            try (InputStream is = new FileInputStream(f); OutputStream os = new DigestOutputStream(OutputStream.nullOutputStream(), shaDig);) {
+                is.transferTo(os);
             }
             String sha1 = encode(shaDig.digest()).toUpperCase();
             for (String string : content512) {
@@ -1085,13 +1084,6 @@ public class PopulateRepositoryMojo extends AbstractNetbeansMojo {
             return artifact.getFile();
         }
 
-    }
-
-    private static class NullOutputStream extends OutputStream {
-
-        @Override
-        public void write(int b) throws IOException {
-        }
     }
 
     /**
