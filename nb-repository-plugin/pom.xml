@@ -37,7 +37,7 @@ under the License.
     <inceptionYear>2005</inceptionYear>
 
     <prerequisites>
-      <maven>[3.8,)</maven>
+        <maven>[3.8,)</maven>
     </prerequisites>
 
     <dependencies>
@@ -105,6 +105,18 @@ under the License.
             <groupId>${project.groupId}</groupId>
             <artifactId>nb-shared</artifactId>
             <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.maven.resolver</groupId>
+            <artifactId>maven-resolver-connector-basic</artifactId>
+            <version>${resolver.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.maven.resolver</groupId>
+            <artifactId>maven-resolver-transport-file</artifactId>
+            <version>${resolver.version}</version>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 
@@ -180,8 +192,8 @@ under the License.
                     </reportSet>
                 </reportSets>
             </plugin>
-           <plugin>
-               <groupId>org.apache.maven.plugins</groupId>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-checkstyle-plugin</artifactId>
             </plugin>
             <plugin>
