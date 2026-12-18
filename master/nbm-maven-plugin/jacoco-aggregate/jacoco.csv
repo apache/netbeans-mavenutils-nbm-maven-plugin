@@ -3,8 +3,8 @@ Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,default,Dum
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild.extlibs,DownloadBinaries,784,0,64,0,157,0,52,0,20,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild.extlibs,MavenCoordinate,326,0,26,0,56,0,26,0,13,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild.extlibs,ConfigureProxy,402,0,22,0,94,0,22,0,11,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,AutoUpdateCatalogParser.new EntityResolver() {...},15,0,0,0,2,0,2,0,2,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeUpdateDesc.Group,21,0,0,0,6,0,3,0,3,0
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,AutoUpdateCatalogParser.new EntityResolver() {...},15,0,0,0,2,0,2,0,2,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,PathFileSet,295,0,12,0,84,0,38,0,32,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ShorterPaths,711,0,112,0,164,0,73,0,17,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,AutoUpdateCatalogParser.ModuleDescriptor,193,0,14,0,40,0,15,0,8,0
@@ -18,20 +18,20 @@ Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbean
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,JHIndexer.new Comparator() {...},14,0,0,0,2,0,2,0,2,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeNBM,1659,926,244,90,313,233,184,31,24,24
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ParseProjectXml.Dep,396,0,60,0,90,0,37,0,7,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ParseProjectXml.TestDep,245,0,40,0,57,0,26,0,6,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,UpdateTracking.Module,25,58,3,1,6,16,4,7,2,7
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ConvertClusterPath,271,0,44,0,61,0,28,0,6,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,XMLUtil,342,145,70,12,80,38,44,10,6,6
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,UpdateTracking.Module,25,58,3,1,6,16,4,7,2,7
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ParseProjectXml.TestDep,245,0,40,0,57,0,26,0,6,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ShorterPaths.Replacement,31,0,2,0,8,0,6,0,5,0
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,XMLUtil,342,145,70,12,80,38,44,10,6,6
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeNBM.ExternalPackage,34,0,0,0,13,0,5,0,5,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeOSGi.Info,23,0,0,0,5,0,1,0,1,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,UpdateTracking.new FileFilter() {...},18,0,4,0,2,0,4,0,2,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,JHIndexer,734,0,54,0,170,0,36,0,9,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeUpdateDesc.Module,3,0,0,0,1,0,1,0,1,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeMasterJNLP,166,0,20,0,43,0,17,0,7,0
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,UpdateTracking.new FileFilter() {...},18,0,4,0,2,0,4,0,2,0
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeUpdateDesc.Module,3,0,0,0,1,0,1,0,1,0
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,JHIndexer,734,0,54,0,170,0,36,0,9,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,AutoUpdate.Modules,13,0,0,0,5,0,3,0,3,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ModuleStateSelector,268,0,42,0,63,0,28,0,7,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,CustomJavac,573,0,78,0,130,0,53,0,14,0
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ModuleStateSelector,268,0,42,0,63,0,28,0,7,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeNBM.Blurb.Text,11,0,0,0,3,0,2,0,2,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ConvertClusterPath.new FilenameFilter() {...},33,0,4,0,3,0,4,0,2,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,CustomJavacClassLoader,251,0,30,0,49,0,22,0,7,0
@@ -59,8 +59,8 @@ Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbean
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ModuleListParser.new EntityResolver() {...},12,0,0,0,2,0,2,0,2,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ParseProjectXml.TestDeps,442,0,54,0,86,0,41,0,14,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeOSGi,2769,0,268,0,428,0,154,0,20,0
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeNBM.Signature,26,0,0,0,11,0,6,0,6,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ModuleType,21,0,0,0,2,0,1,0,1,0
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeNBM.Signature,26,0,0,0,11,0,6,0,6,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,VerifyJNLP.new EntityResolver() {...},20,0,2,0,4,0,3,0,2,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,VerifyJNLP.new ErrorHandler() {...},25,0,0,0,7,0,4,0,4,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,XMLUtil.new EntityResolver() {...},9,3,0,0,1,1,1,1,1,1
@@ -74,13 +74,13 @@ Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbean
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,FixDependencies,1255,0,164,0,293,0,98,0,16,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeNBM.Blurb,54,167,8,18,11,41,11,12,4,6
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,CreateModuleXML,429,407,63,37,81,98,56,11,10,7
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,IsLocked,104,0,10,0,35,0,11,0,6,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,JNLPUpdateManifestBranding,529,0,44,0,135,0,38,0,16,0
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,IsLocked,104,0,10,0,35,0,11,0,6,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ModuleListParser.Entry,354,0,70,0,65,0,51,0,16,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,FixDependencies.Replace,27,0,0,0,9,0,4,0,4,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeListOfNBM,606,252,79,15,117,59,51,7,5,6
-Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,UpdateTracking,331,594,39,51,62,141,33,32,6,14
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,CustomJavacClassLoader.NbJavacCompiler,129,0,14,0,24,0,9,0,2,0
+Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,UpdateTracking,331,594,39,51,62,141,33,32,6,14
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,UpdateTracking.ModuleFile,0,23,0,0,0,7,0,5,0,5
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,ModuleSelector.new DefaultHandler() {...},123,0,10,0,21,0,8,0,3,0
 Apache NetBeans Maven Utilities - NBM Maven Plugin/nbm-maven-harness,org.netbeans.nbbuild,MakeUpdateDesc,2396,0,311,0,537,0,191,0,34,0
